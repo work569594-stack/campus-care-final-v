@@ -20,6 +20,7 @@ import { Campus3DScene } from '@/src/components/Campus3DScene';
 import { FloorPlanSVG } from '@/src/components/FloorPlanSVG';
 import { MagneticButton } from '@/src/components/MagneticButton';
 import { MitsLogo } from '@/src/components/MitsLogo';
+import { DEVELOPER_CREDITS, PROJECT_CREDITS } from '@/src/lib/credits';
 import { getStats, subscribeToIssues } from '@/src/lib/data';
 import type { CampusStats, Room } from '@/src/types/campus';
 
@@ -374,6 +375,56 @@ export function LandingPage() {
               </div>
             )}
           </div>
+        </div>
+      </section>
+
+      {/* Developer Information & Project Credits */}
+      <section id="developers" className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="space-y-2 max-w-2xl">
+            <p className="text-xs font-medium tracking-wide text-cyan-300">
+              {PROJECT_CREDITS.program}
+            </p>
+            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-white">
+              Developer Information &amp; Project Credits
+            </h2>
+            <p className="text-sm text-slate-400 leading-relaxed">
+              {PROJECT_CREDITS.acknowledgment}
+            </p>
+          </div>
+          <p className="text-xs text-slate-400 font-medium shrink-0">
+            {PROJECT_CREDITS.institution}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {DEVELOPER_CREDITS.map((dev) => {
+            const initials = dev.name
+              .split(' ')
+              .slice(0, 2)
+              .map((part) => part[0]?.toUpperCase() ?? '')
+              .join('');
+            return (
+              <div
+                key={dev.name}
+                className="glass-card glass-card-hover rounded-2xl p-5 space-y-3 border border-white/[0.08]"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/25 to-violet-500/25 border border-white/10 flex items-center justify-center font-display text-sm font-bold text-cyan-200 shrink-0">
+                    {initials}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-display text-base font-semibold text-white truncate">
+                      {dev.name}
+                    </h3>
+                    <p className="text-xs font-medium text-cyan-300 truncate">{dev.role}</p>
+                  </div>
+                </div>
+                <p className="text-[11px] font-mono-tabular text-slate-400">{dev.department}</p>
+                <p className="text-xs text-slate-300 leading-relaxed">{dev.contribution}</p>
+              </div>
+            );
+          })}
         </div>
       </section>
 

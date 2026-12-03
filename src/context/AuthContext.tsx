@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { apiFetch, setSessionToken } from '@/src/lib/api';
-import type { Profile } from '@/src/types/campus';
+import type { Profile, Technician, TechnicianSpecialty } from '@/src/types/campus';
 
 export interface AuthUser {
   id: string;
@@ -22,6 +22,8 @@ interface AuthResponsePayload {
   } | null;
   profile: Profile | null;
   isAdmin: boolean;
+  isWorker?: boolean;
+  technician?: Technician | null;
   sessionToken?: string | null;
 }
 
@@ -29,12 +31,23 @@ interface AuthContextValue {
   user: AuthUser | null;
   profile: Profile | null;
   isAdmin: boolean;
+  isWorker: boolean;
+  technician: Technician | null;
   loading: boolean;
   configured: boolean;
   signIn: (email: string, password: string) => Promise<AuthUser>;
   signUp: (params: {
     full_name: string;
     enrollment_no: string;
+    email: string;
+    password: string;
+  }) => Promise<AuthUser>;
+  workerSignIn: (email: string, password: string) => Promise<AuthUser>;
+  workerRegister: (params: {
+    roster_technician_id?: string | null;
+    full_name: string;
+    specialty: TechnicianSpecialty;
+    phone: string;
     email: string;
     password: string;
   }) => Promise<AuthUser>;
@@ -65,6 +78,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [isWorker, setIsWorker] = useState(false);
+  const [technician, setTechnician] = useState<Technician | null>(null);
   const [loading, setLoading] = useState(true);
 
   const applyAuthPayload = useCallback((payload: AuthResponsePayload): AuthUser | null => {
@@ -77,6 +92,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(nextUser);
     setProfile(payload.profile ?? null);
     setIsAdmin(Boolean(payload.isAdmin));
+    setIsWorker(Boolean(payload.isWorker));
+    setTechnician(payload.technician ?? null);
     return nextUser;
   }, []);
 
@@ -89,6 +106,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
       setProfile(null);
       setIsAdmin(false);
+      setIsWorker(false);
+      setTechnician(null);
     }
   }, [applyAuthPayload]);
 
@@ -105,6 +124,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(null);
         setProfile(null);
         setIsAdmin(false);
+        setIsWorker(false);
+        setTechnician(null);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -144,6 +165,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const nextUser = applyAuthPayload(payload);
       if (!nextUser) {
         throw new Error('Unable to create user session.');
+      }
+      return nextUser;
+    },
+    [applyAuthPayload],
+  );
+
+  const workerSignIn = useCallback(
+    async (email: string, password: string): Promise<AuthUser> => {
+      const payload = await apiFetch<AuthResponsePayload>('/api/auth/worker/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      });
+      const nextUser = applyAuthPayload(payload);
+      if (!nextUser) {
+        throw new Error('Unable to establish worker session.');
+      }
+      return nextUser;
+    },
+    [applyAuthPayload],
+  );
+
+  const workerRegister = useCallback(
+    async (params: {
+      roster_technician_id?: string | null;
+      full_name: string;
+      specialty: TechnicianSpecialty;
+      phone: string;
+      email: string;
+      password: string;
+    }): Promise<AuthUser> => {
+      const payload = await apiFetch<AuthResponsePayload>('/api/auth/worker/register', {
+        method: 'POST',
+        body: JSON.stringify(params),
+      });
+      const nextUser = applyAuthPayload(payload);
+      if (!nextUser) {
+        throw new Error('Unable to create worker session.');
       }
       return nextUser;
     },
@@ -192,6 +250,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
       setProfile(null);
       setIsAdmin(false);
+      setIsWorker(false);
+      setTechnician(null);
     }
   }, []);
 
@@ -201,10 +261,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         profile,
         isAdmin,
+        isWorker,
+        technician,
         loading,
         configured: true,
         signIn,
         signUp,
+        workerSignIn,
+        workerRegister,
         adminSignIn,
         claimAdmin,
         signOut,

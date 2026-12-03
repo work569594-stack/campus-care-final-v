@@ -271,9 +271,15 @@ export function StudentLoginPage() {
             </button>
           )}
 
-          <Link to="/admin/login" className="text-slate-500 hover:text-slate-300">
-            Staff? Admin login
-          </Link>
+          <div className="flex items-center justify-center gap-4 text-slate-500">
+            <Link to="/worker/login" className="hover:text-cyan-300">
+              Maintenance crew? Worker portal
+            </Link>
+            <span>·</span>
+            <Link to="/admin/login" className="hover:text-slate-300">
+              Staff? Admin login
+            </Link>
+          </div>
         </div>
       </div>
     </div>

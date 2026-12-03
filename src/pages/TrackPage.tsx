@@ -2,14 +2,17 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion } from 'motion/react';
 import {
+  CheckCheck,
   CheckCircle2,
   Clock,
   MapPin,
+  MessageSquareWarning,
   Phone,
   Search,
   UserCheck,
   Wrench,
 } from 'lucide-react';
+import { openComplaintBox } from '@/src/components/ComplaintBoxWidget';
 import { MitsLogo } from '@/src/components/MitsLogo';
 import { StatusBadge, UrgencyBadge } from '@/src/components/StatusBadge';
 import { useAuth } from '@/src/context/AuthContext';
@@ -22,15 +25,17 @@ const TIMELINE_ORDER: IssueStatus[] = [
   'acknowledged',
   'assigned',
   'in_progress',
+  'completed',
   'resolved',
 ];
 
 const TIMELINE_LABELS: Record<IssueStatus, string> = {
-  reported: 'Reported',
+  reported: 'Pending (Reported)',
   acknowledged: 'Acknowledged',
   assigned: 'Assigned',
-  in_progress: 'In progress',
-  resolved: 'Resolved',
+  in_progress: 'Work in Progress',
+  completed: 'Awaiting Verification',
+  resolved: 'Verified Resolved',
 };
 
 export function TrackPage() {
@@ -129,7 +134,7 @@ export function TrackPage() {
         <div className="space-y-1.5">
           <h1 className="font-display text-3xl font-bold text-white">Track campus complaints</h1>
           <p className="text-sm text-slate-400">
-            Enter any ticket ID (such as CC-2048) for live status, or browse your submitted reports below.
+            Enter any ticket ID (such as CC-2048) for live status, assigned worker details, or submit an escalation if an issue remains unresolved.
           </p>
         </div>
       </div>
@@ -206,37 +211,64 @@ export function TrackPage() {
             </p>
 
             {lookupResult.issue.photo_urls && lookupResult.issue.photo_urls.length > 0 && (
-              <div className="grid grid-cols-3 gap-3">
-                {lookupResult.issue.photo_urls.map((url, idx) => (
-                  <a
-                    key={url}
-                    href={url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="rounded-xl overflow-hidden border border-white/10 aspect-video bg-black/40 block"
-                  >
-                    <img
-                      src={url}
-                      alt={`Issue evidence ${idx + 1}`}
-                      className="w-full h-full object-cover"
-                    />
-                  </a>
-                ))}
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-slate-400">Student Evidence</p>
+                <div className="grid grid-cols-3 gap-3">
+                  {lookupResult.issue.photo_urls.map((url, idx) => (
+                    <a
+                      key={url}
+                      href={url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded-xl overflow-hidden border border-white/10 aspect-video bg-black/40 block"
+                    >
+                      <img
+                        src={url}
+                        alt={`Issue evidence ${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                    </a>
+                  ))}
+                </div>
               </div>
             )}
 
-            {/* Technician card */}
-            <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.08] flex items-center justify-between gap-4">
+            {lookupResult.issue.completion_photo_urls &&
+              lookupResult.issue.completion_photo_urls.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-emerald-300">Worker Completion Evidence</p>
+                  <div className="grid grid-cols-3 gap-3">
+                    {lookupResult.issue.completion_photo_urls.map((url, idx) => (
+                      <a
+                        key={url}
+                        href={url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-xl overflow-hidden border border-emerald-400/25 aspect-video bg-black/40 block"
+                      >
+                        <img
+                          src={url}
+                          alt={`Worker completion proof ${idx + 1}`}
+                          className="w-full h-full object-cover"
+                        />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+            {/* Assigned Worker card */}
+            <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.08] flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-300">
                   <Wrench className="w-5 h-5" />
                 </div>
                 <div>
-                  <p className="text-xs text-slate-400">Assigned Technician</p>
+                  <p className="text-xs text-slate-400">Assigned Worker</p>
                   <p className="text-sm font-semibold text-white">
                     {lookupResult.technician
                       ? `${lookupResult.technician.name} (${lookupResult.technician.specialty.replace('_', ' ')})`
-                      : 'Awaiting dispatch'}
+                      : 'Awaiting worker assignment'}
                   </p>
                 </div>
               </div>
@@ -246,6 +278,31 @@ export function TrackPage() {
                   {lookupResult.technician.phone}
                 </span>
               )}
+            </div>
+
+            {/* Escalation Trigger Button */}
+            <div className="pt-2 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-slate-400">
+                Issue still persists or falsely marked completed?
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  openComplaintBox({
+                    ticketId: lookupResult.issue.ticket_id,
+                    roomId: lookupResult.issue.room_id,
+                    complaintType:
+                      lookupResult.issue.status === 'completed' ||
+                      lookupResult.issue.status === 'resolved'
+                        ? 'false_completion'
+                        : 'unresolved',
+                  })
+                }
+                className="px-3.5 py-2 rounded-xl text-xs font-medium border border-amber-400/35 bg-amber-500/12 hover:bg-amber-500/22 text-amber-200 inline-flex items-center gap-1.5 transition-colors"
+              >
+                <MessageSquareWarning className="w-3.5 h-3.5" />
+                <span>Report False Completion / Unresolved</span>
+              </button>
             </div>
           </div>
 
@@ -275,6 +332,8 @@ export function TrackPage() {
                       >
                         {stage === 'resolved' && reached ? (
                           <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        ) : stage === 'completed' && reached ? (
+                          <CheckCheck className="w-3.5 h-3.5 text-indigo-300" />
                         ) : reached ? (
                           <UserCheck className="w-3.5 h-3.5" />
                         ) : (
@@ -369,10 +428,16 @@ export function TrackPage() {
                   <StatusBadge status={issue.status} />
                 </div>
                 <p className="text-sm font-semibold text-white line-clamp-1">{issue.title}</p>
-                <div className="flex items-center gap-2 text-xs text-slate-400">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                   <span>{issue.room?.name ?? issue.room_id}</span>
                   <span>·</span>
                   <span>{issue.category}</span>
+                  {issue.technician && (
+                    <>
+                      <span>·</span>
+                      <span className="text-cyan-300">Worker: {issue.technician.name}</span>
+                    </>
+                  )}
                   <span>·</span>
                   <span className="font-mono-tabular">
                     {new Date(issue.created_at).toLocaleDateString()}

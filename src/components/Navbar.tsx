@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ChevronDown,
   ClipboardList,
+  HardHat,
   LogOut,
   Menu,
   Shield,
@@ -14,20 +15,21 @@ import { MitsLogo } from '@/src/components/MitsLogo';
 import { useAuth } from '@/src/context/AuthContext';
 import { useSound } from '@/src/context/SoundContext';
 
-const NAV_LINKS = [
-  { label: 'Home', to: '/' },
-  { label: 'Report Issue', to: '/report' },
-  { label: 'Track Ticket', to: '/track' },
-  { label: '3D Campus', to: '/campus-3d' },
-];
-
 export function Navbar() {
-  const { user, profile, isAdmin, signOut } = useAuth();
+  const { user, profile, isAdmin, isWorker, signOut } = useAuth();
   const { enabled, toggle } = useSound();
   const location = useLocation();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const navLinks = [
+    { label: 'Home', to: '/' },
+    { label: 'Report Issue', to: '/report' },
+    { label: 'Track Ticket', to: '/track' },
+    { label: '3D Campus', to: '/campus-3d' },
+    { label: 'Worker Portal', to: isWorker ? '/worker' : '/worker/login' },
+  ];
 
   const displayName =
     profile?.full_name ||
@@ -49,7 +51,7 @@ export function Navbar() {
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#05070D]/85 backdrop-blur-md">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
         {/* Zone 1: MITS Logo + Divider + CampusCare Wordmark */}
         <Link
           to="/"
@@ -63,12 +65,14 @@ export function Navbar() {
         </Link>
 
         {/* Zone 2: Clean Single-Line Nav Links */}
-        <nav className="hidden md:flex items-center gap-7" aria-label="Primary navigation">
-          {NAV_LINKS.map((link) => {
-            const active = location.pathname === link.to;
+        <nav className="hidden md:flex items-center gap-6" aria-label="Primary navigation">
+          {navLinks.map((link) => {
+            const active =
+              location.pathname === link.to ||
+              (link.to.startsWith('/worker') && location.pathname.startsWith('/worker'));
             return (
               <Link
-                key={link.to}
+                key={link.label}
                 to={link.to}
                 className={`text-sm font-medium whitespace-nowrap shrink-0 transition-colors relative py-1 ${
                   active ? 'text-white' : 'text-slate-400 hover:text-slate-100'
@@ -130,6 +134,16 @@ export function Navbar() {
                       <ClipboardList className="w-4 h-4 text-cyan-400" />
                       My reports
                     </Link>
+                    {isWorker && (
+                      <Link
+                        to="/worker"
+                        onClick={() => setMenuOpen(false)}
+                        className="flex items-center gap-2.5 px-3 py-2 text-sm text-slate-200 hover:bg-white/[0.07] rounded-xl"
+                      >
+                        <HardHat className="w-4 h-4 text-cyan-300" />
+                        Worker Portal
+                      </Link>
+                    )}
                     {isAdmin && (
                       <Link
                         to="/admin"
@@ -174,9 +188,9 @@ export function Navbar() {
 
       {mobileOpen && (
         <nav className="md:hidden border-t border-white/[0.08] bg-[#05070D] px-4 py-3 space-y-1">
-          {NAV_LINKS.map((link) => (
+          {navLinks.map((link) => (
             <Link
-              key={link.to}
+              key={link.label}
               to={link.to}
               onClick={() => setMobileOpen(false)}
               className="block px-3 py-2.5 rounded-xl text-sm font-medium text-slate-200 hover:bg-white/[0.06]"

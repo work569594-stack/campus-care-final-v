@@ -41,6 +41,7 @@ function createIdempotencyKey(): string {
 export function ReportPage() {
   const [searchParams] = useSearchParams();
   const initialRoomParam = searchParams.get('room') ?? '';
+  const initialBuildingParam = searchParams.get('building') ?? '';
   const initialCatParam = (searchParams.get('category') as IssueCategory | null) ?? null;
 
   const { refreshProfile } = useAuth();
@@ -80,11 +81,19 @@ export function ReportPage() {
           setBuildingFilter(found.building);
           setFloorFilter(found.floor);
           setSelectedRoomId(found.id);
+          return;
+        }
+      }
+      if (initialBuildingParam && BUILDINGS.includes(initialBuildingParam as (typeof BUILDINGS)[number])) {
+        setBuildingFilter(initialBuildingParam);
+        const firstInBuilding = dbRooms.find((r) => r.building === initialBuildingParam);
+        if (firstInBuilding) {
+          setSelectedRoomId(firstInBuilding.id);
         }
       }
     });
     getStats().then((s) => setRoomCounts(s.room_counts));
-  }, [initialRoomParam]);
+  }, [initialRoomParam, initialBuildingParam]);
 
   useEffect(() => {
     const urls = files.map((f) => URL.createObjectURL(f));

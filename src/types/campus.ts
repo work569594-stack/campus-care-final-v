@@ -1,4 +1,4 @@
-export type AppRole = 'student' | 'admin';
+export type AppRole = 'student' | 'worker' | 'admin';
 
 export type RoomType =
   | 'classroom'
@@ -35,6 +35,7 @@ export type IssueStatus =
   | 'acknowledged'
   | 'assigned'
   | 'in_progress'
+  | 'completed'
   | 'resolved';
 
 export type TechnicianSpecialty =
@@ -43,6 +44,14 @@ export type TechnicianSpecialty =
   | 'plumbing'
   | 'carpentry'
   | 'ac';
+
+export type ComplaintType =
+  | 'false_completion'
+  | 'unresolved'
+  | 'partial_fix'
+  | 'other';
+
+export type ComplaintStatus = 'open' | 'under_review' | 'resolved';
 
 export interface SvgBounds {
   x: number;
@@ -70,6 +79,8 @@ export interface Technician {
   specialty: TechnicianSpecialty;
   phone: string;
   active: boolean;
+  user_id?: string | null;
+  claimed?: boolean;
 }
 
 export interface Profile {
@@ -90,9 +101,11 @@ export interface Issue {
   title: string;
   description: string;
   photo_urls: string[];
+  completion_photo_urls: string[];
   status: IssueStatus;
   reporter_id: string | null;
   assigned_to: string | null;
+  assigned_at?: string | null;
   is_demo: boolean;
   idempotency_key: string | null;
   created_at: string;
@@ -127,10 +140,38 @@ export interface RoomIssueSummary {
   total_count: number;
 }
 
+export type BuildingCategory =
+  | 'Academic Blocks'
+  | 'Hostels'
+  | 'Food Courts'
+  | 'Sports Facilities'
+  | 'Administrative Buildings';
+
+export interface MapIssueMarker {
+  id: string;
+  ticket_id: string;
+  room_id: string;
+  building: string;
+  category: IssueCategory;
+  urgency: IssueUrgency;
+  status: IssueStatus;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  technician_name: string | null;
+}
+
 export interface CampusStats {
   total_reported: number;
   open_count: number;
+  pending_count: number;
+  assigned_count: number;
+  in_progress_count: number;
   urgent_open_count: number;
+  pending_verification_count: number;
+  resolved_total_count: number;
+  overdue_count: number;
+  open_escalations_count: number;
   resolved_this_week: number;
   avg_fix_hours: number | null;
   room_counts: RoomIssueSummary[];
@@ -155,4 +196,30 @@ export interface CreateIssueInput {
   description: string;
   photo_urls?: string[];
   idempotency_key: string;
+}
+
+export interface StudentComplaint {
+  id: string;
+  complaint_code: string;
+  ticket_id: string | null;
+  issue_id: string | null;
+  room_id: string | null;
+  complaint_type: ComplaintType;
+  subject: string;
+  message: string;
+  reporter_id: string | null;
+  status: ComplaintStatus;
+  admin_response: string | null;
+  created_at: string;
+  updated_at: string;
+  reporter?: Pick<Profile, 'full_name' | 'email' | 'enrollment_no'> | null;
+  room?: Pick<Room, 'id' | 'name' | 'building' | 'floor'> | null;
+}
+
+export interface CreateComplaintInput {
+  complaint_type: ComplaintType;
+  ticket_id?: string | null;
+  room_id?: string | null;
+  subject: string;
+  message: string;
 }

@@ -79,13 +79,79 @@ export const adminClaimSchema = z.object({
   password: z.string().min(8, 'Admin password must be at least 8 characters'),
 });
 
+export const workerRegisterSchema = z.object({
+  roster_technician_id: z.string().trim().optional().nullable(),
+  full_name: z.string().trim().min(2, 'Enter worker full name').max(80),
+  specialty: z.enum(['electrical', 'it_network', 'plumbing', 'carpentry', 'ac']),
+  phone: z.string().trim().min(7, 'Enter a valid contact number').max(24),
+  email: z.string().trim().email('Enter a valid worker email address'),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
+});
+
 export const updateStatusSchema = z.object({
-  status: z.enum(['reported', 'acknowledged', 'assigned', 'in_progress', 'resolved']),
+  status: z.enum([
+    'reported',
+    'acknowledged',
+    'assigned',
+    'in_progress',
+    'completed',
+    'resolved',
+  ]),
+  note: z.string().trim().max(300).optional(),
+});
+
+export const workerUpdateStatusSchema = z.object({
+  status: z.enum(['in_progress', 'completed']),
+  note: z.string().trim().max(300).optional(),
+  completion_photo_urls: z
+    .array(
+      z
+        .string()
+        .refine(
+          (val) => /^\/api\/uploads\/[a-zA-Z0-9-]+\.(jpg|png|webp)$/.test(val),
+          'Invalid completion photo attachment path',
+        ),
+    )
+    .max(MAX_PHOTOS)
+    .optional(),
+});
+
+export const adminVerifyIssueSchema = z.object({
+  approved: z.boolean(),
   note: z.string().trim().max(300).optional(),
 });
 
 export const assignTechnicianSchema = z.object({
   technicianId: z.string().trim().min(1).nullable(),
+});
+
+export const createComplaintSchema = z.object({
+  complaint_type: z.enum(['false_completion', 'unresolved', 'partial_fix', 'other']),
+  ticket_id: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^CC-\d{3,6}$/, 'Ticket ID must look like CC-2048')
+    .optional()
+    .or(z.literal(''))
+    .nullable(),
+  room_id: z.string().trim().max(40).optional().or(z.literal('')).nullable(),
+  subject: z
+    .string()
+    .trim()
+    .min(4, 'Subject must be at least 4 characters')
+    .max(120, 'Subject cannot exceed 120 characters'),
+  message: z
+    .string()
+    .trim()
+    .min(10, 'Please explain the issue in at least 10 characters')
+    .max(1500, 'Complaint details cannot exceed 1500 characters'),
+});
+
+export const adminComplaintUpdateSchema = z.object({
+  status: z.enum(['open', 'under_review', 'resolved']),
+  admin_response: z.string().trim().max(500).optional(),
+  reopen_ticket: z.boolean().optional(),
 });
 
 export function validateImageFile(file: File): string | null {

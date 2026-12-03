@@ -7,16 +7,22 @@ import { CAMPUS_ROOMS } from '../src/lib/campus.ts';
 import type {
   AppRole,
   CampusStats,
+  ComplaintStatus,
+  ComplaintType,
+  CreateComplaintInput,
   CreateIssueInput,
   Issue,
   IssueCategory,
   IssueEvent,
   IssueStatus,
   IssueUrgency,
+  MapIssueMarker,
   Profile,
   Room,
   RoomIssueSummary,
+  StudentComplaint,
   Technician,
+  TechnicianSpecialty,
   TicketLookupResult,
 } from '../src/types/campus.ts';
 
@@ -53,7 +59,7 @@ db.exec(`
 
   CREATE TABLE IF NOT EXISTS user_roles (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    role TEXT NOT NULL CHECK (role IN ('student', 'admin')),
+    role TEXT NOT NULL CHECK (role IN ('student', 'worker', 'admin')),
     PRIMARY KEY (user_id, role)
   );
 
@@ -82,7 +88,8 @@ db.exec(`
     name TEXT NOT NULL,
     specialty TEXT NOT NULL,
     phone TEXT NOT NULL,
-    active INTEGER NOT NULL DEFAULT 1
+    active INTEGER NOT NULL DEFAULT 1,
+    user_id TEXT REFERENCES users(id) ON DELETE SET NULL
   );
 
   CREATE TABLE IF NOT EXISTS counters (
@@ -99,7 +106,8 @@ db.exec(`
     title TEXT NOT NULL,
     description TEXT NOT NULL,
     photo_urls TEXT NOT NULL DEFAULT '[]',
-    status TEXT NOT NULL DEFAULT 'reported' CHECK (status IN ('reported', 'acknowledged', 'assigned', 'in_progress', 'resolved')),
+    completion_photo_urls TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'reported' CHECK (status IN ('reported', 'acknowledged', 'assigned', 'in_progress', 'completed', 'resolved')),
     reporter_id TEXT REFERENCES users(id) ON DELETE SET NULL,
     assigned_to TEXT REFERENCES technicians(id) ON DELETE SET NULL,
     is_demo INTEGER NOT NULL DEFAULT 0,
@@ -112,10 +120,26 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS issue_events (
     id TEXT PRIMARY KEY,
     issue_id TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
-    status TEXT NOT NULL CHECK (status IN ('reported', 'acknowledged', 'assigned', 'in_progress', 'resolved')),
+    status TEXT NOT NULL CHECK (status IN ('reported', 'acknowledged', 'assigned', 'in_progress', 'completed', 'resolved')),
     note TEXT,
     actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS complaints (
+    id TEXT PRIMARY KEY,
+    complaint_code TEXT NOT NULL UNIQUE,
+    ticket_id TEXT,
+    issue_id TEXT REFERENCES issues(id) ON DELETE SET NULL,
+    room_id TEXT REFERENCES rooms(id) ON DELETE SET NULL,
+    complaint_type TEXT NOT NULL CHECK (complaint_type IN ('false_completion', 'unresolved', 'partial_fix', 'other')),
+    subject TEXT NOT NULL,
+    message TEXT NOT NULL,
+    reporter_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'under_review', 'resolved')),
+    admin_response TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
   );
 
   CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash);
@@ -124,9 +148,131 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_issues_reporter ON issues(reporter_id);
   CREATE INDEX IF NOT EXISTS idx_issues_room ON issues(room_id);
   CREATE INDEX IF NOT EXISTS idx_issues_status ON issues(status);
+  CREATE INDEX IF NOT EXISTS idx_issues_assigned ON issues(assigned_to);
   CREATE INDEX IF NOT EXISTS idx_issues_created ON issues(created_at);
   CREATE INDEX IF NOT EXISTS idx_events_issue ON issue_events(issue_id);
+  CREATE INDEX IF NOT EXISTS idx_complaints_reporter ON complaints(reporter_id);
+  CREATE INDEX IF NOT EXISTS idx_complaints_status ON complaints(status);
+  CREATE INDEX IF NOT EXISTS idx_complaints_ticket ON complaints(ticket_id);
 `);
+
+function getTableSql(tableName: string): string {
+  const row = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(tableName) as { sql?: string } | undefined;
+  return row?.sql ?? '';
+}
+
+function migrateExistingSchema(): void {
+  const techSql = getTableSql('technicians');
+  if (techSql && !techSql.includes('user_id')) {
+    db.exec('ALTER TABLE technicians ADD COLUMN user_id TEXT REFERENCES users(id) ON DELETE SET NULL;');
+  }
+
+  const rolesSql = getTableSql('user_roles');
+  if (rolesSql && !rolesSql.includes("'worker'")) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN');
+    try {
+      db.exec(`
+        CREATE TABLE user_roles_new (
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          role TEXT NOT NULL CHECK (role IN ('student', 'worker', 'admin')),
+          PRIMARY KEY (user_id, role)
+        );
+        INSERT INTO user_roles_new (user_id, role) SELECT user_id, role FROM user_roles;
+        DROP TABLE user_roles;
+        ALTER TABLE user_roles_new RENAME TO user_roles;
+      `);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+
+  const issuesSql = getTableSql('issues');
+  if (issuesSql && !issuesSql.includes("'completed'")) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN');
+    try {
+      db.exec(`
+        CREATE TABLE issues_new (
+          id TEXT PRIMARY KEY,
+          ticket_id TEXT NOT NULL UNIQUE,
+          room_id TEXT NOT NULL REFERENCES rooms(id),
+          category TEXT NOT NULL,
+          urgency TEXT NOT NULL CHECK (urgency IN ('low', 'medium', 'urgent')),
+          title TEXT NOT NULL,
+          description TEXT NOT NULL,
+          photo_urls TEXT NOT NULL DEFAULT '[]',
+          status TEXT NOT NULL DEFAULT 'reported' CHECK (status IN ('reported', 'acknowledged', 'assigned', 'in_progress', 'completed', 'resolved')),
+          reporter_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+          assigned_to TEXT REFERENCES technicians(id) ON DELETE SET NULL,
+          is_demo INTEGER NOT NULL DEFAULT 0,
+          idempotency_key TEXT UNIQUE,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          resolved_at TEXT
+        );
+        INSERT INTO issues_new SELECT * FROM issues;
+        DROP TABLE issues;
+        ALTER TABLE issues_new RENAME TO issues;
+
+        CREATE INDEX IF NOT EXISTS idx_issues_ticket ON issues(ticket_id);
+        CREATE INDEX IF NOT EXISTS idx_issues_reporter ON issues(reporter_id);
+        CREATE INDEX IF NOT EXISTS idx_issues_room ON issues(room_id);
+        CREATE INDEX IF NOT EXISTS idx_issues_status ON issues(status);
+        CREATE INDEX IF NOT EXISTS idx_issues_assigned ON issues(assigned_to);
+        CREATE INDEX IF NOT EXISTS idx_issues_created ON issues(created_at);
+      `);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+
+  const eventsSql = getTableSql('issue_events');
+  if (eventsSql && !eventsSql.includes("'completed'")) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN');
+    try {
+      db.exec(`
+        CREATE TABLE issue_events_new (
+          id TEXT PRIMARY KEY,
+          issue_id TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+          status TEXT NOT NULL CHECK (status IN ('reported', 'acknowledged', 'assigned', 'in_progress', 'completed', 'resolved')),
+          note TEXT,
+          actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO issue_events_new SELECT * FROM issue_events;
+        DROP TABLE issue_events;
+        ALTER TABLE issue_events_new RENAME TO issue_events;
+
+        CREATE INDEX IF NOT EXISTS idx_events_issue ON issue_events(issue_id);
+      `);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+
+  const latestIssuesSql = getTableSql('issues');
+  if (latestIssuesSql && !latestIssuesSql.includes('completion_photo_urls')) {
+    db.exec("ALTER TABLE issues ADD COLUMN completion_photo_urls TEXT NOT NULL DEFAULT '[]';");
+  }
+}
+
+migrateExistingSchema();
 
 // ---------------------------------------------------------------------------
 // Password & token cryptography
@@ -200,8 +346,8 @@ function seedInitialData(): void {
     };
     if (techCountRow.count === 0) {
       const insertTech = db.prepare(`
-        INSERT INTO technicians (id, name, specialty, phone, active)
-        VALUES (?, ?, ?, ?, 1)
+        INSERT INTO technicians (id, name, specialty, phone, active, user_id)
+        VALUES (?, ?, ?, ?, 1, NULL)
       `);
       insertTech.run('tech-01', 'Rajesh Verma', 'electrical', '+91-98260-11401');
       insertTech.run('tech-02', 'Ankit Tiwari', 'it_network', '+91-98260-11402');
@@ -213,6 +359,12 @@ function seedInitialData(): void {
     db.prepare(`
       INSERT INTO counters (name, value)
       VALUES ('ticket_seq', 2047)
+      ON CONFLICT(name) DO NOTHING
+    `).run();
+
+    db.prepare(`
+      INSERT INTO counters (name, value)
+      VALUES ('complaint_seq', 1000)
       ON CONFLICT(name) DO NOTHING
     `).run();
 
@@ -271,17 +423,22 @@ function seedInitialData(): void {
         const category = categories[i % categories.length];
         const urgency = urgencies[i % urgencies.length];
         const status: IssueStatus =
-          i <= 46
+          i <= 44
             ? 'resolved'
-            : i <= 58
-              ? 'in_progress'
-              : i <= 68
-                ? 'assigned'
-                : i <= 74
-                  ? 'acknowledged'
-                  : 'reported';
+            : i <= 49
+              ? 'completed'
+              : i <= 60
+                ? 'in_progress'
+                : i <= 69
+                  ? 'assigned'
+                  : i <= 75
+                    ? 'acknowledged'
+                    : 'reported';
         const techId =
-          status === 'assigned' || status === 'in_progress' || status === 'resolved'
+          status === 'assigned' ||
+          status === 'in_progress' ||
+          status === 'completed' ||
+          status === 'resolved'
             ? techIds[i % techIds.length]
             : null;
         const createdMs = now - ((81 - i) * 4.1 * 3600 * 1000);
@@ -324,7 +481,11 @@ function seedInitialData(): void {
             crypto.randomUUID(),
             issueId,
             status,
-            status === 'resolved' ? 'Verified fixed by MITS Estates' : 'Updated by maintenance desk',
+            status === 'resolved'
+              ? 'Verified resolved by MITS Estates Admin'
+              : status === 'completed'
+                ? 'Marked completed by assigned worker; awaiting Admin verification'
+                : 'Updated by maintenance desk',
             resolvedAt ?? updatedAt,
           );
         }
@@ -355,6 +516,8 @@ export interface SessionIdentity {
   user: AuthUserRecord;
   profile: Profile;
   isAdmin: boolean;
+  isWorker: boolean;
+  technician: Technician | null;
 }
 
 export function hasAnyAdmin(): boolean {
@@ -389,6 +552,34 @@ export function getUserIdentityById(userId: string): SessionIdentity | null {
     .prepare('SELECT role FROM user_roles WHERE user_id = ?')
     .all(userId) as { role: AppRole }[];
   const isAdmin = rolesRows.some((r) => r.role === 'admin');
+  const isWorker = rolesRows.some((r) => r.role === 'worker');
+
+  let technician: Technician | null = null;
+  if (isWorker) {
+    const techRow = db
+      .prepare('SELECT id, name, specialty, phone, active, user_id FROM technicians WHERE user_id = ? AND active = 1')
+      .get(userId) as
+      | {
+          id: string;
+          name: string;
+          specialty: TechnicianSpecialty;
+          phone: string;
+          active: number;
+          user_id: string | null;
+        }
+      | undefined;
+
+    if (techRow) {
+      technician = {
+        id: techRow.id,
+        name: techRow.name,
+        specialty: techRow.specialty,
+        phone: techRow.phone,
+        active: Boolean(techRow.active),
+        user_id: techRow.user_id,
+      };
+    }
+  }
 
   return {
     user: {
@@ -406,6 +597,8 @@ export function getUserIdentityById(userId: string): SessionIdentity | null {
       created_at: row.created_at,
     },
     isAdmin,
+    isWorker,
+    technician,
   };
 }
 
@@ -414,6 +607,7 @@ export function createUserAccount(params: {
   password: string;
   full_name: string;
   enrollment_no?: string | null;
+  phone?: string | null;
   role: AppRole;
 }): SessionIdentity {
   const normalizedEmail = params.email.trim().toLowerCase();
@@ -436,8 +630,15 @@ export function createUserAccount(params: {
     ).run(id, normalizedEmail, passwordHash, now);
 
     db.prepare(
-      'INSERT INTO profiles (id, full_name, email, enrollment_no, phone, created_at) VALUES (?, ?, ?, ?, NULL, ?)',
-    ).run(id, params.full_name.trim(), normalizedEmail, params.enrollment_no?.trim() ?? null, now);
+      'INSERT INTO profiles (id, full_name, email, enrollment_no, phone, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(
+      id,
+      params.full_name.trim(),
+      normalizedEmail,
+      params.enrollment_no?.trim() ?? null,
+      params.phone?.trim() ?? null,
+      now,
+    );
 
     db.prepare('INSERT INTO user_roles (user_id, role) VALUES (?, ?)').run(id, params.role);
     db.exec('COMMIT');
@@ -449,6 +650,90 @@ export function createUserAccount(params: {
   const identity = getUserIdentityById(id);
   if (!identity) {
     throw new Error('Failed to load newly created user.');
+  }
+  return identity;
+}
+
+export function registerWorkerAccount(params: {
+  roster_technician_id?: string | null;
+  full_name: string;
+  specialty: TechnicianSpecialty;
+  phone: string;
+  email: string;
+  password: string;
+}): SessionIdentity {
+  const normalizedEmail = params.email.trim().toLowerCase();
+  const existingEmail = db
+    .prepare('SELECT id FROM users WHERE email = ?')
+    .get(normalizedEmail) as { id: string } | undefined;
+
+  if (existingEmail) {
+    throw new Error('An account with this email already exists.');
+  }
+
+  const userId = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const passwordHash = hashPassword(params.password);
+
+  db.exec('BEGIN');
+  try {
+    let workerName = params.full_name.trim();
+    let workerPhone = params.phone.trim();
+
+    if (params.roster_technician_id) {
+      const tech = db
+        .prepare('SELECT id, name, phone, user_id FROM technicians WHERE id = ? AND active = 1')
+        .get(params.roster_technician_id) as
+        | { id: string; name: string; phone: string; user_id: string | null }
+        | undefined;
+
+      if (!tech) {
+        throw new Error('Selected worker profile was not found in the roster.');
+      }
+      if (tech.user_id) {
+        throw new Error('This worker profile is already claimed. Please sign in instead.');
+      }
+
+      workerName = tech.name;
+      workerPhone = workerPhone || tech.phone;
+
+      db.prepare(
+        'INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)',
+      ).run(userId, normalizedEmail, passwordHash, now);
+
+      db.prepare(
+        'INSERT INTO profiles (id, full_name, email, enrollment_no, phone, created_at) VALUES (?, ?, ?, NULL, ?, ?)',
+      ).run(userId, workerName, normalizedEmail, workerPhone, now);
+
+      db.prepare("INSERT INTO user_roles (user_id, role) VALUES (?, 'worker')").run(userId);
+      db.prepare('UPDATE technicians SET user_id = ? WHERE id = ?').run(userId, tech.id);
+    } else {
+      const newTechId = `tech-${crypto.randomUUID().slice(0, 8)}`;
+
+      db.prepare(
+        'INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)',
+      ).run(userId, normalizedEmail, passwordHash, now);
+
+      db.prepare(
+        'INSERT INTO profiles (id, full_name, email, enrollment_no, phone, created_at) VALUES (?, ?, ?, NULL, ?, ?)',
+      ).run(userId, workerName, normalizedEmail, workerPhone, now);
+
+      db.prepare("INSERT INTO user_roles (user_id, role) VALUES (?, 'worker')").run(userId);
+
+      db.prepare(
+        'INSERT INTO technicians (id, name, specialty, phone, active, user_id) VALUES (?, ?, ?, ?, 1, ?)',
+      ).run(newTechId, workerName, params.specialty, workerPhone, userId);
+    }
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const identity = getUserIdentityById(userId);
+  if (!identity) {
+    throw new Error('Failed to load newly created worker account.');
   }
   return identity;
 }
@@ -484,7 +769,6 @@ export function ensureAdminForPasscodeLogin(email: string): SessionIdentity {
 
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  // Store unmatchable random password hash since passcode authentication was used
   const placeholderHash = hashPassword(crypto.randomBytes(32).toString('hex'));
   const staffName = normalizedEmail.split('@')[0] || 'Estates Staff';
 
@@ -590,6 +874,7 @@ export function listTechnicians(): Technician[] {
     specialty: Technician['specialty'];
     phone: string;
     active: number;
+    user_id: string | null;
   }>;
 
   return rows.map((r) => ({
@@ -598,6 +883,26 @@ export function listTechnicians(): Technician[] {
     specialty: r.specialty,
     phone: r.phone,
     active: Boolean(r.active),
+    user_id: r.user_id,
+    claimed: Boolean(r.user_id),
+  }));
+}
+
+export function listWorkerRosterForClaim(): Array<Pick<Technician, 'id' | 'name' | 'specialty' | 'claimed'>> {
+  const rows = db
+    .prepare('SELECT id, name, specialty, user_id FROM technicians WHERE active = 1 ORDER BY name ASC')
+    .all() as Array<{
+    id: string;
+    name: string;
+    specialty: Technician['specialty'];
+    user_id: string | null;
+  }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    specialty: r.specialty,
+    claimed: Boolean(r.user_id),
   }));
 }
 
@@ -614,9 +919,11 @@ interface JoinedIssueRow {
   title: string;
   description: string;
   photo_urls: string;
+  completion_photo_urls: string | null;
   status: IssueStatus;
   reporter_id: string | null;
   assigned_to: string | null;
+  assigned_at: string | null;
   is_demo: number;
   idempotency_key: string | null;
   created_at: string;
@@ -642,6 +949,7 @@ interface JoinedIssueRow {
 const ISSUE_JOIN_SELECT = `
   SELECT
     i.*,
+    (SELECT MAX(e.created_at) FROM issue_events e WHERE e.issue_id = i.id AND e.status = 'assigned') AS assigned_at,
     r.name AS room_name,
     r.type AS room_type,
     r.floor AS room_floor,
@@ -665,16 +973,22 @@ const ISSUE_JOIN_SELECT = `
 
 const SVG_BOUNDS_BY_ROOM = new Map(CAMPUS_ROOMS.map((r) => [r.id, r.svgBounds]));
 
-function mapJoinedIssue(row: JoinedIssueRow, includeReporterPii = false): Issue {
-  let photos: string[] = [];
+function parsePhotoJson(raw: string | null | undefined): string[] {
+  if (!raw) return [];
   try {
-    const parsed = JSON.parse(row.photo_urls);
+    const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      photos = parsed.filter((u): u is string => typeof u === 'string');
+      return parsed.filter((u): u is string => typeof u === 'string');
     }
   } catch {
-    photos = [];
+    // ignore malformed JSON
   }
+  return [];
+}
+
+function mapJoinedIssue(row: JoinedIssueRow, includeReporterPii = false): Issue {
+  const photos = parsePhotoJson(row.photo_urls);
+  const completionPhotos = parsePhotoJson(row.completion_photo_urls);
 
   return {
     id: row.id,
@@ -685,9 +999,11 @@ function mapJoinedIssue(row: JoinedIssueRow, includeReporterPii = false): Issue 
     title: row.title,
     description: row.description,
     photo_urls: photos,
+    completion_photo_urls: completionPhotos,
     status: row.status,
     reporter_id: includeReporterPii ? row.reporter_id : null,
     assigned_to: row.assigned_to,
+    assigned_at: row.assigned_at ?? null,
     is_demo: Boolean(row.is_demo),
     idempotency_key: row.idempotency_key,
     created_at: row.created_at,
@@ -729,20 +1045,30 @@ function mapJoinedIssue(row: JoinedIssueRow, includeReporterPii = false): Issue 
 export function listIssues(filters?: {
   status?: string;
   urgency?: string;
+  category?: string;
   building?: string;
   search?: string;
+  overdueOnly?: boolean;
   includeDemo?: boolean;
 }): Issue[] {
   const clauses: string[] = [];
   const params: Array<string | number> = [];
 
   if (filters?.status && filters.status !== 'all') {
-    clauses.push('i.status = ?');
-    params.push(filters.status);
+    if (filters.status === 'pending') {
+      clauses.push("i.status IN ('reported', 'acknowledged')");
+    } else {
+      clauses.push('i.status = ?');
+      params.push(filters.status);
+    }
   }
   if (filters?.urgency && filters.urgency !== 'all') {
     clauses.push('i.urgency = ?');
     params.push(filters.urgency);
+  }
+  if (filters?.category && filters.category !== 'all') {
+    clauses.push('i.category = ?');
+    params.push(filters.category);
   }
   if (filters?.includeDemo === false) {
     clauses.push('i.is_demo = 0');
@@ -751,18 +1077,47 @@ export function listIssues(filters?: {
     clauses.push('r.building = ?');
     params.push(filters.building);
   }
+  if (filters?.overdueOnly) {
+    const overdueCutoff = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+    clauses.push("i.status != 'resolved' AND i.created_at <= ?");
+    params.push(overdueCutoff);
+  }
   if (filters?.search?.trim()) {
     const pattern = `%${filters.search.trim().toLowerCase()}%`;
     clauses.push(
-      '(LOWER(i.ticket_id) LIKE ? OR LOWER(i.title) LIKE ? OR LOWER(i.room_id) LIKE ? OR LOWER(r.name) LIKE ?)',
+      '(LOWER(i.ticket_id) LIKE ? OR LOWER(i.title) LIKE ? OR LOWER(i.room_id) LIKE ? OR LOWER(r.name) LIKE ? OR LOWER(COALESCE(t.name, \'\')) LIKE ?)',
     );
-    params.push(pattern, pattern, pattern, pattern);
+    params.push(pattern, pattern, pattern, pattern, pattern);
   }
 
   const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
   const sql = `${ISSUE_JOIN_SELECT} ${whereSql} ORDER BY i.created_at DESC`;
   const rows = db.prepare(sql).all(...params) as unknown as JoinedIssueRow[];
   return rows.map((row) => mapJoinedIssue(row, true));
+}
+
+export function listPublicMapIssues(): MapIssueMarker[] {
+  const rows = db
+    .prepare(`
+      SELECT
+        i.id,
+        i.ticket_id,
+        i.room_id,
+        COALESCE(r.building, 'Institute Building') AS building,
+        i.category,
+        i.urgency,
+        i.status,
+        i.title,
+        i.created_at,
+        i.updated_at,
+        t.name AS technician_name
+      FROM issues i
+      LEFT JOIN rooms r ON r.id = i.room_id
+      LEFT JOIN technicians t ON t.id = i.assigned_to
+      ORDER BY i.created_at DESC
+    `)
+    .all() as unknown as MapIssueMarker[];
+  return rows;
 }
 
 export function listMyIssues(userId: string): Issue[] {
@@ -772,11 +1127,18 @@ export function listMyIssues(userId: string): Issue[] {
   return rows.map((row) => mapJoinedIssue(row, true));
 }
 
-export function getIssueById(issueId: string): Issue | null {
+export function listWorkerIssues(technicianId: string): Issue[] {
+  const rows = db
+    .prepare(`${ISSUE_JOIN_SELECT} WHERE i.assigned_to = ? ORDER BY i.updated_at DESC`)
+    .all(technicianId) as unknown as JoinedIssueRow[];
+  return rows.map((row) => mapJoinedIssue(row, false));
+}
+
+export function getIssueById(issueId: string, includeReporterPii = true): Issue | null {
   const row = db
     .prepare(`${ISSUE_JOIN_SELECT} WHERE i.id = ?`)
     .get(issueId) as unknown as JoinedIssueRow | undefined;
-  return row ? mapJoinedIssue(row, true) : null;
+  return row ? mapJoinedIssue(row, includeReporterPii) : null;
 }
 
 export function lookupTicket(ticketId: string): TicketLookupResult | null {
@@ -889,8 +1251,8 @@ export function updateIssueStatus(
   actorId: string,
   note?: string,
 ): Issue {
-  const existing = db.prepare('SELECT id FROM issues WHERE id = ?').get(issueId) as
-    | { id: string }
+  const existing = db.prepare('SELECT id, status FROM issues WHERE id = ?').get(issueId) as
+    | { id: string; status: IssueStatus }
     | undefined;
   if (!existing) {
     throw new Error('Ticket not found.');
@@ -901,8 +1263,12 @@ export function updateIssueStatus(
   const eventNote =
     note?.trim() ||
     (status === 'resolved'
-      ? 'Marked resolved by staff'
-      : `Status updated to ${status.replace('_', ' ')}`);
+      ? existing.status === 'completed'
+        ? 'Verified and marked resolved by Admin'
+        : 'Verified and marked resolved by Admin'
+      : status === 'completed'
+        ? 'Marked completed (awaiting Admin verification)'
+        : `Status updated to ${status.replace('_', ' ')}`);
 
   db.exec('BEGIN');
   try {
@@ -913,6 +1279,121 @@ export function updateIssueStatus(
     db.prepare(
       'INSERT INTO issue_events (id, issue_id, status, note, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
     ).run(crypto.randomUUID(), issueId, status, eventNote, actorId, now);
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const updated = getIssueById(issueId);
+  if (!updated) throw new Error('Failed to reload issue.');
+  return updated;
+}
+
+export function workerUpdateIssueStatus(
+  issueId: string,
+  technicianId: string,
+  actorUserId: string,
+  status: 'in_progress' | 'completed',
+  note?: string,
+  completionPhotoUrls?: string[],
+): Issue {
+  const existing = db
+    .prepare('SELECT id, status, assigned_to, completion_photo_urls FROM issues WHERE id = ?')
+    .get(issueId) as
+    | {
+        id: string;
+        status: IssueStatus;
+        assigned_to: string | null;
+        completion_photo_urls: string | null;
+      }
+    | undefined;
+
+  if (!existing) {
+    throw new Error('Ticket not found.');
+  }
+  if (existing.assigned_to !== technicianId) {
+    throw new Error('Access denied: this complaint is not assigned to you.');
+  }
+  if (existing.status === 'resolved') {
+    throw new Error('This complaint has already been verified and resolved by Admin.');
+  }
+
+  const existingCompletionPhotos = parsePhotoJson(existing.completion_photo_urls);
+  const incomingCompletionPhotos = (completionPhotoUrls ?? []).filter((url) =>
+    /^\/api\/uploads\/[a-zA-Z0-9-]+\.(jpg|png|webp)$/.test(url),
+  );
+  const mergedCompletionPhotos =
+    incomingCompletionPhotos.length > 0
+      ? Array.from(new Set([...existingCompletionPhotos, ...incomingCompletionPhotos])).slice(0, 3)
+      : existingCompletionPhotos;
+
+  const now = new Date().toISOString();
+  const defaultNote =
+    status === 'in_progress'
+      ? 'Worker started repair (Work in Progress)'
+      : 'Worker marked task Completed — awaiting Admin verification';
+  const eventNote = note?.trim() ? `${defaultNote}: ${note.trim()}` : defaultNote;
+
+  db.exec('BEGIN');
+  try {
+    db.prepare(
+      'UPDATE issues SET status = ?, completion_photo_urls = ?, updated_at = ?, resolved_at = NULL WHERE id = ?',
+    ).run(status, JSON.stringify(mergedCompletionPhotos), now, issueId);
+
+    db.prepare(
+      'INSERT INTO issue_events (id, issue_id, status, note, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(crypto.randomUUID(), issueId, status, eventNote, actorUserId, now);
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const updated = getIssueById(issueId, false);
+  if (!updated) throw new Error('Failed to reload issue.');
+  return updated;
+}
+
+export function verifyCompletedIssue(
+  issueId: string,
+  adminUserId: string,
+  approved: boolean,
+  note?: string,
+): Issue {
+  const existing = db.prepare('SELECT id, status FROM issues WHERE id = ?').get(issueId) as
+    | { id: string; status: IssueStatus }
+    | undefined;
+
+  if (!existing) {
+    throw new Error('Ticket not found.');
+  }
+  if (existing.status !== 'completed') {
+    throw new Error('Only complaints marked Completed by a worker can be verified here.');
+  }
+
+  const nextStatus: IssueStatus = approved ? 'resolved' : 'in_progress';
+  const now = new Date().toISOString();
+  const resolvedAt = approved ? now : null;
+  const eventNote = approved
+    ? note?.trim()
+      ? `Verified by Admin: ${note.trim()}`
+      : 'Work verified by Admin and officially marked Resolved'
+    : note?.trim()
+      ? `Verification rejected by Admin (returned to worker): ${note.trim()}`
+      : 'Verification rejected by Admin — returned to worker for rework';
+
+  db.exec('BEGIN');
+  try {
+    db.prepare(
+      'UPDATE issues SET status = ?, updated_at = ?, resolved_at = ? WHERE id = ?',
+    ).run(nextStatus, now, resolvedAt, issueId);
+
+    db.prepare(
+      'INSERT INTO issue_events (id, issue_id, status, note, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(crypto.randomUUID(), issueId, nextStatus, eventNote, adminUserId, now);
 
     db.exec('COMMIT');
   } catch (err) {
@@ -943,7 +1424,7 @@ export function assignIssueTechnician(
       .prepare('SELECT id, name FROM technicians WHERE id = ? AND active = 1')
       .get(technicianId) as { id: string; name: string } | undefined;
     if (!tech) {
-      throw new Error('Selected technician was not found.');
+      throw new Error('Selected worker was not found.');
     }
     techName = tech.name;
   }
@@ -953,7 +1434,7 @@ export function assignIssueTechnician(
       ? 'assigned'
       : current.status;
   const now = new Date().toISOString();
-  const eventNote = techName ? `Assigned to ${techName}` : 'Technician unassigned';
+  const eventNote = techName ? `Assigned to worker ${techName}` : 'Worker unassigned';
 
   db.exec('BEGIN');
   try {
@@ -977,11 +1458,277 @@ export function assignIssueTechnician(
 }
 
 // ---------------------------------------------------------------------------
+// Student Complaint Box & Escalation Queries
+// ---------------------------------------------------------------------------
+
+interface JoinedComplaintRow {
+  id: string;
+  complaint_code: string;
+  ticket_id: string | null;
+  issue_id: string | null;
+  room_id: string | null;
+  complaint_type: ComplaintType;
+  subject: string;
+  message: string;
+  reporter_id: string | null;
+  status: ComplaintStatus;
+  admin_response: string | null;
+  created_at: string;
+  updated_at: string;
+  reporter_name: string | null;
+  reporter_email: string | null;
+  reporter_enrollment_no: string | null;
+  room_name: string | null;
+  room_building: string | null;
+  room_floor: Room['floor'] | null;
+}
+
+const COMPLAINT_JOIN_SELECT = `
+  SELECT
+    c.*,
+    p.full_name AS reporter_name,
+    p.email AS reporter_email,
+    p.enrollment_no AS reporter_enrollment_no,
+    r.name AS room_name,
+    r.building AS room_building,
+    r.floor AS room_floor
+  FROM complaints c
+  LEFT JOIN profiles p ON p.id = c.reporter_id
+  LEFT JOIN rooms r ON r.id = c.room_id
+`;
+
+function mapJoinedComplaint(row: JoinedComplaintRow): StudentComplaint {
+  return {
+    id: row.id,
+    complaint_code: row.complaint_code,
+    ticket_id: row.ticket_id,
+    issue_id: row.issue_id,
+    room_id: row.room_id,
+    complaint_type: row.complaint_type,
+    subject: row.subject,
+    message: row.message,
+    reporter_id: row.reporter_id,
+    status: row.status,
+    admin_response: row.admin_response,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    reporter: row.reporter_id
+      ? {
+          full_name: row.reporter_name,
+          email: row.reporter_email,
+          enrollment_no: row.reporter_enrollment_no,
+        }
+      : null,
+    room: row.room_id && row.room_name
+      ? {
+          id: row.room_id,
+          name: row.room_name,
+          building: row.room_building ?? 'Institute Building',
+          floor: row.room_floor ?? 'GF',
+        }
+      : null,
+  };
+}
+
+export function createComplaintRecord(
+  reporterId: string,
+  input: CreateComplaintInput,
+): StudentComplaint {
+  const normalizedTicket = input.ticket_id?.trim().toUpperCase() || null;
+  let linkedIssueId: string | null = null;
+  let linkedIssueOwnerId: string | null = null;
+  let linkedIssueStatus: IssueStatus | null = null;
+  let resolvedRoomId: string | null = input.room_id?.trim() || null;
+
+  if (normalizedTicket) {
+    const issueRow = db
+      .prepare('SELECT id, room_id, reporter_id, status FROM issues WHERE UPPER(ticket_id) = ?')
+      .get(normalizedTicket) as
+      | { id: string; room_id: string; reporter_id: string | null; status: IssueStatus }
+      | undefined;
+
+    if (!issueRow) {
+      throw new Error(`No ticket found matching ${normalizedTicket}.`);
+    }
+    linkedIssueId = issueRow.id;
+    linkedIssueOwnerId = issueRow.reporter_id;
+    linkedIssueStatus = issueRow.status;
+    if (!resolvedRoomId) {
+      resolvedRoomId = issueRow.room_id;
+    }
+  }
+
+  if (resolvedRoomId) {
+    const roomExists = db.prepare('SELECT id FROM rooms WHERE id = ?').get(resolvedRoomId) as
+      | { id: string }
+      | undefined;
+    if (!roomExists) {
+      resolvedRoomId = null;
+    }
+  }
+
+  const now = new Date().toISOString();
+  const complaintId = crypto.randomUUID();
+
+  db.exec('BEGIN');
+  try {
+    const seqRow = db
+      .prepare(
+        "UPDATE counters SET value = value + 1 WHERE name = 'complaint_seq' RETURNING value",
+      )
+      .get() as { value: number } | undefined;
+
+    const seq = seqRow?.value ?? 1001;
+    const complaintCode = `CMP-${seq}`;
+
+    db.prepare(`
+      INSERT INTO complaints (
+        id, complaint_code, ticket_id, issue_id, room_id, complaint_type,
+        subject, message, reporter_id, status, admin_response, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?, ?)
+    `).run(
+      complaintId,
+      complaintCode,
+      normalizedTicket,
+      linkedIssueId,
+      resolvedRoomId,
+      input.complaint_type,
+      input.subject.trim(),
+      input.message.trim(),
+      reporterId,
+      now,
+      now,
+    );
+
+    // If the original ticket owner reports a False Completion on a completed/resolved ticket,
+    // automatically reopen the ticket back to 'reported' so maintenance re-inspects it.
+    if (
+      linkedIssueId &&
+      input.complaint_type === 'false_completion' &&
+      linkedIssueOwnerId === reporterId &&
+      (linkedIssueStatus === 'completed' || linkedIssueStatus === 'resolved')
+    ) {
+      db.prepare(
+        "UPDATE issues SET status = 'reported', updated_at = ?, resolved_at = NULL WHERE id = ?",
+      ).run(now, linkedIssueId);
+
+      db.prepare(
+        'INSERT INTO issue_events (id, issue_id, status, note, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      ).run(
+        crypto.randomUUID(),
+        linkedIssueId,
+        'reported',
+        `Reopened by student due to False Completion complaint (${complaintCode}): ${input.subject.trim()}`,
+        reporterId,
+        now,
+      );
+    }
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const row = db
+    .prepare(`${COMPLAINT_JOIN_SELECT} WHERE c.id = ?`)
+    .get(complaintId) as unknown as JoinedComplaintRow | undefined;
+
+  if (!row) {
+    throw new Error('Failed to load created complaint.');
+  }
+  return mapJoinedComplaint(row);
+}
+
+export function listMyComplaints(reporterId: string): StudentComplaint[] {
+  const rows = db
+    .prepare(`${COMPLAINT_JOIN_SELECT} WHERE c.reporter_id = ? ORDER BY c.created_at DESC`)
+    .all(reporterId) as unknown as JoinedComplaintRow[];
+  return rows.map(mapJoinedComplaint);
+}
+
+export function listAllComplaints(): StudentComplaint[] {
+  const rows = db
+    .prepare(`${COMPLAINT_JOIN_SELECT} ORDER BY c.created_at DESC`)
+    .all() as unknown as JoinedComplaintRow[];
+  return rows.map(mapJoinedComplaint);
+}
+
+export function updateComplaintAdmin(
+  complaintId: string,
+  adminUserId: string,
+  input: {
+    status: ComplaintStatus;
+    admin_response?: string;
+    reopen_ticket?: boolean;
+  },
+): StudentComplaint {
+  const existing = db
+    .prepare('SELECT id, complaint_code, issue_id, subject FROM complaints WHERE id = ?')
+    .get(complaintId) as
+    | { id: string; complaint_code: string; issue_id: string | null; subject: string }
+    | undefined;
+
+  if (!existing) {
+    throw new Error('Complaint record not found.');
+  }
+
+  const now = new Date().toISOString();
+
+  db.exec('BEGIN');
+  try {
+    db.prepare(
+      'UPDATE complaints SET status = ?, admin_response = COALESCE(?, admin_response), updated_at = ? WHERE id = ?',
+    ).run(input.status, input.admin_response?.trim() || null, now, complaintId);
+
+    if (input.reopen_ticket && existing.issue_id) {
+      db.prepare(
+        "UPDATE issues SET status = 'reported', updated_at = ?, resolved_at = NULL WHERE id = ?",
+      ).run(now, existing.issue_id);
+
+      db.prepare(
+        'INSERT INTO issue_events (id, issue_id, status, note, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      ).run(
+        crypto.randomUUID(),
+        existing.issue_id,
+        'reported',
+        `Ticket reopened by Admin following ${existing.complaint_code} (${existing.subject})`,
+        adminUserId,
+        now,
+      );
+    }
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const row = db
+    .prepare(`${COMPLAINT_JOIN_SELECT} WHERE c.id = ?`)
+    .get(complaintId) as unknown as JoinedComplaintRow | undefined;
+
+  if (!row) {
+    throw new Error('Failed to reload complaint.');
+  }
+  return mapJoinedComplaint(row);
+}
+
+// ---------------------------------------------------------------------------
 // Real Aggregated Campus Analytics
 // ---------------------------------------------------------------------------
 
 export function computeCampusStats(): CampusStats {
   const totalRow = db.prepare('SELECT COUNT(*) AS count FROM issues').get() as { count: number };
+  const pendingOpenRow = db
+    .prepare("SELECT COUNT(*) AS count FROM issues WHERE status IN ('reported', 'acknowledged')")
+    .get() as { count: number };
+  const assignedRow = db
+    .prepare("SELECT COUNT(*) AS count FROM issues WHERE status = 'assigned'")
+    .get() as { count: number };
+  const inProgressRow = db
+    .prepare("SELECT COUNT(*) AS count FROM issues WHERE status = 'in_progress'")
+    .get() as { count: number };
   const openRow = db
     .prepare("SELECT COUNT(*) AS count FROM issues WHERE status != 'resolved'")
     .get() as { count: number };
@@ -989,6 +1736,19 @@ export function computeCampusStats(): CampusStats {
     .prepare(
       "SELECT COUNT(*) AS count FROM issues WHERE status != 'resolved' AND urgency = 'urgent'",
     )
+    .get() as { count: number };
+  const pendingVerificationRow = db
+    .prepare("SELECT COUNT(*) AS count FROM issues WHERE status = 'completed'")
+    .get() as { count: number };
+  const resolvedTotalRow = db
+    .prepare("SELECT COUNT(*) AS count FROM issues WHERE status = 'resolved'")
+    .get() as { count: number };
+  const overdueCutoff = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+  const overdueRow = db
+    .prepare("SELECT COUNT(*) AS count FROM issues WHERE status != 'resolved' AND created_at <= ?")
+    .get(overdueCutoff) as { count: number };
+  const openEscalationsRow = db
+    .prepare("SELECT COUNT(*) AS count FROM complaints WHERE status != 'resolved'")
     .get() as { count: number };
 
   const weekAgoIso = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
@@ -1059,7 +1819,6 @@ export function computeCampusStats(): CampusStats {
     `)
     .all() as unknown as CampusStats['top_problem_rooms'];
 
-  // Build clean 14-day timeline
   const dailyTrend: CampusStats['daily_trend'] = [];
   const allIssuesDates = db
     .prepare('SELECT created_at, resolved_at FROM issues')
@@ -1090,7 +1849,14 @@ export function computeCampusStats(): CampusStats {
   return {
     total_reported: totalRow.count,
     open_count: openRow.count,
+    pending_count: pendingOpenRow.count,
+    assigned_count: assignedRow.count,
+    in_progress_count: inProgressRow.count,
     urgent_open_count: urgentOpenRow.count,
+    pending_verification_count: pendingVerificationRow.count,
+    resolved_total_count: resolvedTotalRow.count,
+    overdue_count: overdueRow.count,
+    open_escalations_count: openEscalationsRow.count,
     resolved_this_week: resolvedWeekRow.count,
     avg_fix_hours: avgRow.avg_hours !== null ? Math.round(avgRow.avg_hours * 10) / 10 : null,
     room_counts: roomCounts,

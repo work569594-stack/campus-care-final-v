@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { GoogleGenAI } from '@google/genai';
 import {
   assignIssueTechnician,
   computeCampusStats,
+  createComplaintRecord,
   createIssueRecord,
   createUserAccount,
   createUserSession,
@@ -15,54 +15,72 @@ import {
   ensureAdminForPasscodeLogin,
   getSessionIdentityByToken,
   hasAnyAdmin,
+  listAllComplaints,
   listIssues,
+  listMyComplaints,
   listMyIssues,
+  listPublicMapIssues,
   listRooms,
   listTechnicians,
+  listWorkerIssues,
+  listWorkerRosterForClaim,
   lookupTicket,
+  registerWorkerAccount,
   timingSafeEqualStrings,
+  updateComplaintAdmin,
   updateIssueStatus,
   UPLOAD_DIR,
+  verifyCompletedIssue,
   verifyUserCredentials,
+  workerUpdateIssueStatus,
   type SessionIdentity,
 } from './server/db.ts';
 import {
   adminClaimSchema,
+  adminComplaintUpdateSchema,
+  adminVerifyIssueSchema,
   assignTechnicianSchema,
+  createComplaintSchema,
   createIssueSchema,
   MAX_PHOTO_BYTES,
   studentSignInSchema,
   studentSignUpSchema,
   ticketLookupSchema,
   updateStatusSchema,
+  workerRegisterSchema,
+  workerUpdateStatusSchema,
 } from './src/lib/validation.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT || 3000);
+function getCliArg(name: string): string | undefined {
+  const flag = `--${name}`;
+  const idx = process.argv.indexOf(flag);
+  if (idx !== -1 && idx + 1 < process.argv.length) {
+    return process.argv[idx + 1];
+  }
+  const eq = process.argv.find((arg) => arg.startsWith(`${flag}=`));
+  return eq ? eq.slice(flag.length + 1) : undefined;
+}
+
 const isProduction = process.env.NODE_ENV === 'production';
+const cliPort = Number(getCliArg('port'));
+const cliHost = getCliArg('host');
+const envPort = Number(process.env.PORT || 0);
+const nginxPort = Number(process.env.NGINX_PORT || 0);
+const defaultAppPort = Number(process.env.DEFAULT_APP_PORT || 3000);
+const PORT =
+  Number.isFinite(cliPort) && cliPort > 0
+    ? cliPort
+    : !isProduction && envPort > 0 && envPort === nginxPort
+      ? defaultAppPort
+      : envPort > 0
+        ? envPort
+        : defaultAppPort;
+const HOST = cliHost || process.env.HOST || '0.0.0.0';
 const SESSION_COOKIE_NAME = 'cc_session';
 const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
-
-const SYSTEM_INSTRUCTION = `You are the CampusCare Assistant for Madhav Institute of Technology & Science (MITS), Gwalior.
-Your job is to help students, faculty, and estates staff locate rooms, choose the right issue category, submit reports, and understand ticket tracking.
-
-Key MITS Gwalior buildings and sample room IDs:
-- Institute Building (Ground Floor GF): GF-CR-004, GF-SC-01..03, GF-SH-01..03, GF-SH-12, GF-CTR-CONCLAVE, GF-CTR-MOOC, GF-CTR-COMP, GF-LAB-BEE, GF-LAB-CIVIL, GF-LAB-HYDRAULICS, GF-LAB-IT1, GF-LAB-AI, GF-LAB-COMP, GF-TOILET-BOYS, GF-TOILET-GIRLS, GF-TOILET-PH.
-- Institute Building (First Floor FF): FF-CR-101..119, FF-SC-01..04, FF-HALL-COLLOQ (Colloquium), FF-HALL-SAC (Student Activity Center), FF-SH-11, FF-LAB-PROG3..5, FF-LAB-IOT, FF-LAB-DS1..2, FF-ADM-TNP, FF-ADM-EXAM, FF-TOILET-GIRLS.
-- Workshop Block (Ground): WS-CARPENTRY, WS-STORE, WS-FITTING, WS-MACHINE, WS-SMITHY, WS-DUMPSTORE.
-- Library: LIB-MAIN, LIB-DIGITAL.
-- MBA Block: MBA-MAIN, MBA-SEMINAR.
-- Outdoor & Amenities: OUT-CANTEEN, OUT-BADMINTON, OUT-TEMPLE, OUT-COURT-01..06.
-
-Categories: Lights, Fans, Projectors, Wi-Fi, AC, Plumbing/Washroom, Furniture, Electrical, Cleanliness, Equipment, Other.
-Keep answers concise (2–4 sentences), practical, and include the exact room ID (e.g. FF-CR-105) whenever relevant so the UI can link directly to reporting.`;
-
-interface IncomingChatMessage {
-  role: 'user' | 'model';
-  text: string;
-}
 
 interface AuthenticatedRequest extends Request {
   auth?: SessionIdentity | null;
@@ -159,7 +177,7 @@ function getAllowedHosts(req: Request): Set<string> {
 
 function verifyMutationOrigin(req: Request, res: Response, next: NextFunction): void {
   const hasCustomHeader = req.get('x-requested-with') === 'CampusCare';
-  if (req.path !== '/chat' && !hasCustomHeader) {
+  if (!hasCustomHeader) {
     res.status(403).json({ error: 'Missing required request header.' });
     return;
   }
@@ -185,6 +203,18 @@ function verifyMutationOrigin(req: Request, res: Response, next: NextFunction): 
 function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
   if (!req.auth) {
     res.status(401).json({ error: 'Your session has expired. Please sign in again.' });
+    return;
+  }
+  next();
+}
+
+function requireWorker(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+  if (!req.auth) {
+    res.status(401).json({ error: 'Worker sign-in required.' });
+    return;
+  }
+  if (!req.auth.isWorker || !req.auth.technician) {
+    res.status(403).json({ error: 'Access restricted to registered maintenance workers.' });
     return;
   }
   next();
@@ -256,12 +286,19 @@ async function startServer() {
   });
 
   // -------------------------------------------------------------------------
-  // Auth & Session Routes
+  // Auth & Session Routes (Student, Worker & Admin)
   // -------------------------------------------------------------------------
 
   app.get('/api/auth/me', (req: AuthenticatedRequest, res) => {
     if (!req.auth) {
-      res.json({ user: null, profile: null, isAdmin: false, sessionToken: null });
+      res.json({
+        user: null,
+        profile: null,
+        isAdmin: false,
+        isWorker: false,
+        technician: null,
+        sessionToken: null,
+      });
       return;
     }
     res.json({
@@ -305,6 +342,61 @@ async function startServer() {
     const identity = verifyUserCredentials(parsed.data.email, parsed.data.password);
     if (!identity) {
       res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    const session = createUserSession(identity.user.id);
+    setSessionCookie(req, res, session.token);
+    res.json({ ...identity, sessionToken: session.token });
+  });
+
+  app.get('/api/auth/worker/roster', (_req, res) => {
+    res.json(listWorkerRosterForClaim());
+  });
+
+  app.post('/api/auth/worker/register', (req: AuthenticatedRequest, res) => {
+    const parsed = workerRegisterSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Invalid worker registration details.',
+      });
+      return;
+    }
+
+    try {
+      const identity = registerWorkerAccount({
+        roster_technician_id: parsed.data.roster_technician_id || null,
+        full_name: parsed.data.full_name,
+        specialty: parsed.data.specialty,
+        phone: parsed.data.phone,
+        email: parsed.data.email,
+        password: parsed.data.password,
+      });
+      const session = createUserSession(identity.user.id);
+      setSessionCookie(req, res, session.token);
+      res.status(201).json({ ...identity, sessionToken: session.token });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to register worker account.';
+      const status = message.toLowerCase().includes('already') ? 409 : 400;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/auth/worker/login', (req: AuthenticatedRequest, res) => {
+    const parsed = studentSignInSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid credentials.' });
+      return;
+    }
+
+    const identity = verifyUserCredentials(parsed.data.email, parsed.data.password);
+    if (!identity) {
+      res.status(401).json({ error: 'Invalid worker email or password.' });
+      return;
+    }
+
+    if (!identity.isWorker || !identity.technician) {
+      res.status(403).json({ error: 'Access restricted to registered maintenance workers.' });
       return;
     }
 
@@ -467,6 +559,10 @@ async function startServer() {
     res.json(computeCampusStats());
   });
 
+  app.get('/api/map/issues', (_req, res) => {
+    res.json(listPublicMapIssues());
+  });
+
   app.get('/api/issues/ticket/:ticketId', (req, res) => {
     const parsed = ticketLookupSchema.safeParse(req.params.ticketId);
     if (!parsed.success) {
@@ -512,7 +608,81 @@ async function startServer() {
   });
 
   // -------------------------------------------------------------------------
-  // Admin Maintenance Routes (Strict Staff Role Enforcement)
+  // Student Complaint Box & Escalation Routes
+  // -------------------------------------------------------------------------
+
+  app.get('/api/complaints/mine', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json(listMyComplaints(req.auth!.user.id));
+  });
+
+  app.post('/api/complaints', requireAuth, (req: AuthenticatedRequest, res) => {
+    const parsed = createComplaintSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Invalid complaint details.',
+      });
+      return;
+    }
+
+    try {
+      const created = createComplaintRecord(req.auth!.user.id, {
+        complaint_type: parsed.data.complaint_type,
+        ticket_id: parsed.data.ticket_id || null,
+        room_id: parsed.data.room_id || null,
+        subject: parsed.data.subject,
+        message: parsed.data.message,
+      });
+      broadcastIssuesChanged();
+      res.status(201).json(created);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to submit complaint.';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Worker Portal Routes (Strict Worker Role + Assignment Ownership)
+  // -------------------------------------------------------------------------
+
+  app.get('/api/worker/issues', requireWorker, (req: AuthenticatedRequest, res) => {
+    const items = listWorkerIssues(req.auth!.technician!.id);
+    res.json(items);
+  });
+
+  app.patch('/api/worker/issues/:id/status', requireWorker, (req: AuthenticatedRequest, res) => {
+    const parsed = workerUpdateStatusSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Invalid worker status update.',
+      });
+      return;
+    }
+
+    try {
+      const updated = workerUpdateIssueStatus(
+        req.params.id,
+        req.auth!.technician!.id,
+        req.auth!.user.id,
+        parsed.data.status,
+        parsed.data.note,
+        parsed.data.completion_photo_urls,
+      );
+      broadcastIssuesChanged();
+      res.json(updated);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to update complaint status.';
+      const status =
+        message === 'Ticket not found.'
+          ? 404
+          : message.startsWith('Access denied')
+            ? 403
+            : 400;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Admin Maintenance, Verification & Escalation Routes
   // -------------------------------------------------------------------------
 
   app.get('/api/technicians', requireAdmin, (_req, res) => {
@@ -522,11 +692,13 @@ async function startServer() {
   app.get('/api/admin/issues', requireAdmin, (req, res) => {
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
     const urgency = typeof req.query.urgency === 'string' ? req.query.urgency : undefined;
+    const category = typeof req.query.category === 'string' ? req.query.category : undefined;
     const building = typeof req.query.building === 'string' ? req.query.building : undefined;
     const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    const overdueOnly = req.query.overdueOnly === 'true';
     const includeDemo = req.query.includeDemo !== 'false';
 
-    res.json(listIssues({ status, urgency, building, search, includeDemo }));
+    res.json(listIssues({ status, urgency, category, building, search, overdueOnly, includeDemo }));
   });
 
   app.patch('/api/admin/issues/:id/status', requireAdmin, (req: AuthenticatedRequest, res) => {
@@ -552,10 +724,33 @@ async function startServer() {
     }
   });
 
+  app.patch('/api/admin/issues/:id/verify', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const parsed = adminVerifyIssueSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid verification request.' });
+      return;
+    }
+
+    try {
+      const updated = verifyCompletedIssue(
+        req.params.id,
+        req.auth!.user.id,
+        parsed.data.approved,
+        parsed.data.note,
+      );
+      broadcastIssuesChanged();
+      res.json(updated);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to verify completion.';
+      const status = message === 'Ticket not found.' ? 404 : 400;
+      res.status(status).json({ error: message });
+    }
+  });
+
   app.patch('/api/admin/issues/:id/assign', requireAdmin, (req: AuthenticatedRequest, res) => {
     const parsed = assignTechnicianSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid technician assignment.' });
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid worker assignment.' });
       return;
     }
 
@@ -568,8 +763,32 @@ async function startServer() {
       broadcastIssuesChanged();
       res.json(updated);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to assign technician.';
+      const message = err instanceof Error ? err.message : 'Unable to assign worker.';
       const status = message === 'Ticket not found.' ? 404 : 400;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.get('/api/admin/complaints', requireAdmin, (_req, res) => {
+    res.json(listAllComplaints());
+  });
+
+  app.patch('/api/admin/complaints/:id', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const parsed = adminComplaintUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Invalid complaint update.',
+      });
+      return;
+    }
+
+    try {
+      const updated = updateComplaintAdmin(req.params.id, req.auth!.user.id, parsed.data);
+      broadcastIssuesChanged();
+      res.json(updated);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to update complaint.';
+      const status = message === 'Complaint record not found.' ? 404 : 400;
       res.status(status).json({ error: message });
     }
   });
@@ -602,146 +821,32 @@ async function startServer() {
   });
 
   // -------------------------------------------------------------------------
-  // Gemini AI Campus Assistant (/api/chat)
-  // -------------------------------------------------------------------------
-
-  app.post('/api/chat', async (req, res) => {
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
-    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-      res.status(503).json({
-        error: 'Gemini API key is not configured in Settings > Secrets.',
-      });
-      return;
-    }
-
-    const body = req.body as { messages?: IncomingChatMessage[] } | undefined;
-    const rawMessages = Array.isArray(body?.messages) ? body.messages : [];
-    const sanitized = rawMessages
-      .filter(
-        (m): m is IncomingChatMessage =>
-          (m.role === 'user' || m.role === 'model') &&
-          typeof m.text === 'string' &&
-          m.text.trim().length > 0,
-      )
-      .slice(-16);
-
-    // Strip any leading 'model' messages (such as initial UI greeting) so history starts with 'user'
-    while (sanitized.length > 0 && sanitized[0].role === 'model') {
-      sanitized.shift();
-    }
-
-    if (sanitized.length === 0) {
-      res.status(400).json({ error: 'Provide at least one message.' });
-      return;
-    }
-
-    const lastMessage = sanitized[sanitized.length - 1];
-    if (lastMessage.role !== 'user') {
-      res.status(400).json({ error: 'Last message must be from the user.' });
-      return;
-    }
-
-    try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
-
-      const history = sanitized.slice(0, -1).map((m) => ({
-        role: m.role,
-        parts: [{ text: m.text }],
-      }));
-
-      const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
-      let replyText: string | undefined;
-      let lastErr: unknown;
-
-      for (const modelName of modelsToTry) {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try {
-            const chat = ai.chats.create({
-              model: modelName,
-              history,
-              config: {
-                systemInstruction: SYSTEM_INSTRUCTION,
-              },
-            });
-            const response = await chat.sendMessage({
-              message: lastMessage.text,
-            });
-            replyText = response.text ?? undefined;
-            if (replyText) break;
-          } catch (err) {
-            lastErr = err;
-            const errStatus =
-              typeof (err as { status?: unknown })?.status === 'number'
-                ? (err as { status: number }).status
-                : 500;
-            // Only retry / failover on transient availability errors (503 / 500 / 429)
-            if (errStatus !== 503 && errStatus !== 500 && errStatus !== 429) {
-              throw err;
-            }
-            if (attempt === 0) {
-              await new Promise((resolve) => setTimeout(resolve, 600));
-            }
-          }
-        }
-        if (replyText) break;
-      }
-
-      if (!replyText && lastErr) {
-        throw lastErr;
-      }
-
-      res.json({ reply: replyText ?? 'Sorry, I could not generate a response.' });
-    } catch (err) {
-      const errObj = err as { status?: number; message?: string } | undefined;
-      const status = typeof errObj?.status === 'number' ? errObj.status : 500;
-      const msg = errObj?.message || (err instanceof Error ? err.message : 'Unknown upstream error');
-      console.error('Gemini chat error:', status, msg);
-
-      if (status === 400 || status === 401 || status === 403) {
-        res.status(503).json({
-          error: 'Please check your Gemini API key in the Settings > Secrets panel.',
-        });
-        return;
-      }
-      if (status === 429) {
-        res.status(429).json({
-          error: 'Assistant quota limit reached. Please try again in a moment.',
-        });
-        return;
-      }
-      if (status === 503) {
-        res.status(503).json({
-          error: 'The AI assistant is temporarily busy due to high demand. Please retry in a few seconds.',
-        });
-        return;
-      }
-      res.status(502).json({
-        error: 'Unable to reach the CampusCare assistant right now. Please try again shortly.',
-      });
-    }
-  });
-
-  // -------------------------------------------------------------------------
   // Vite Middleware (Dev) & Static Assets (Production)
   // -------------------------------------------------------------------------
 
   if (!isProduction) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        hmr: process.env.DISABLE_HMR !== 'true',
-      },
-      appType: 'spa',
+    const disableHmr = process.env.DISABLE_HMR === 'true';
+    const vitePromise = import('vite').then(({ createServer: createViteServer }) =>
+      createViteServer({
+        server: {
+          middlewareMode: true,
+          hmr: !disableHmr,
+          ...(disableHmr ? { ws: false as const } : {}),
+        },
+        appType: 'spa',
+      }),
+    );
+    vitePromise.catch((err) => {
+      console.error('Failed to initialize Vite dev middleware:', err);
     });
-    app.use(vite.middlewares);
+    app.use(async (req, res, next) => {
+      try {
+        const vite = await vitePromise;
+        vite.middlewares(req, res, next);
+      } catch (err) {
+        next(err);
+      }
+    });
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
@@ -755,8 +860,12 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`CampusCare server running on http://0.0.0.0:${PORT}`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`CampusCare server running on http://${HOST}:${PORT}`);
+  });
+  server.on('error', (err) => {
+    console.error(`CampusCare server failed to listen on ${HOST}:${PORT}:`, err);
+    process.exit(1);
   });
 }
 

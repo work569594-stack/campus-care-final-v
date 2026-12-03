@@ -30,9 +30,15 @@ export function Footer() {
           <Link to="/login" className="hover:text-white transition-colors">
             Student Login
           </Link>
+          <Link to="/worker/login" className="hover:text-cyan-300 transition-colors">
+            Worker Portal
+          </Link>
           <Link to="/admin/login" className="hover:text-cyan-300 transition-colors">
             Staff Portal
           </Link>
+          <a href="/#developers" className="hover:text-white transition-colors">
+            Developers &amp; Credits
+          </a>
         </div>
       </div>
     </footer>

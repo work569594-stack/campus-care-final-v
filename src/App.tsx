@@ -1,6 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { CampusChatbot } from '@/src/components/CampusChatbot';
+import { ComplaintBoxWidget } from '@/src/components/ComplaintBoxWidget';
 import { CustomCursor } from '@/src/components/CustomCursor';
 import { Footer } from '@/src/components/Footer';
 import { Navbar } from '@/src/components/Navbar';
@@ -16,10 +16,13 @@ import { LandingPage } from '@/src/pages/LandingPage';
 import { ReportPage } from '@/src/pages/ReportPage';
 import { StudentLoginPage } from '@/src/pages/StudentLoginPage';
 import { TrackPage } from '@/src/pages/TrackPage';
+import { WorkerDashboardPage } from '@/src/pages/WorkerDashboardPage';
+import { WorkerLoginPage } from '@/src/pages/WorkerLoginPage';
 
 function AnimatedRoutes() {
   const location = useLocation();
   const isAdminRoute = location.pathname.startsWith('/admin') && location.pathname !== '/admin/login';
+  const isWorkerRoute = location.pathname.startsWith('/worker') && location.pathname !== '/worker/login';
   const is3DRoute = location.pathname === '/campus-3d';
 
   return (
@@ -49,6 +52,15 @@ function AnimatedRoutes() {
               <Route path="/track" element={<TrackPage />} />
               <Route path="/campus-3d" element={<Campus3DPage />} />
               <Route path="/login" element={<StudentLoginPage />} />
+              <Route path="/worker/login" element={<WorkerLoginPage />} />
+              <Route
+                path="/worker/*"
+                element={
+                  <ProtectedRoute requireWorker>
+                    <WorkerDashboardPage />
+                  </ProtectedRoute>
+                }
+              />
               <Route path="/admin/login" element={<AdminLoginPage />} />
               <Route
                 path="/admin/*"
@@ -64,8 +76,8 @@ function AnimatedRoutes() {
         </AnimatePresence>
       </main>
 
-      {!isAdminRoute && !is3DRoute && <Footer />}
-      {!is3DRoute && <CampusChatbot />}
+      {!isAdminRoute && !isWorkerRoute && !is3DRoute && <Footer />}
+      {!isAdminRoute && !isWorkerRoute && !is3DRoute && <ComplaintBoxWidget />}
     </div>
   );
 }

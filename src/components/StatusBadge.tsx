@@ -1,4 +1,12 @@
-import { AlertTriangle, CheckCircle2, Clock, UserCheck, Wrench, CircleDot } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCheck,
+  CheckCircle2,
+  CircleDot,
+  Clock,
+  UserCheck,
+  Wrench,
+} from 'lucide-react';
 import type { IssueStatus, IssueUrgency } from '@/src/types/campus';
 
 const STATUS_META: Record<
@@ -6,8 +14,8 @@ const STATUS_META: Record<
   { label: string; colorClass: string; Icon: typeof CircleDot }
 > = {
   reported: {
-    label: 'Reported',
-    colorClass: 'text-slate-200 bg-white/[0.06] border-white/15',
+    label: 'Pending',
+    colorClass: 'text-amber-200 bg-amber-500/12 border-amber-400/30',
     Icon: CircleDot,
   },
   acknowledged: {
@@ -21,9 +29,14 @@ const STATUS_META: Record<
     Icon: UserCheck,
   },
   in_progress: {
-    label: 'In progress',
+    label: 'Work in Progress',
     colorClass: 'text-sky-300 bg-sky-500/15 border-sky-400/35',
     Icon: Wrench,
+  },
+  completed: {
+    label: 'Awaiting Verification',
+    colorClass: 'text-indigo-300 bg-indigo-500/15 border-indigo-400/35',
+    Icon: CheckCheck,
   },
   resolved: {
     label: 'Resolved',

@@ -2,6 +2,7 @@ import { ApiError, apiFetch, getSessionToken } from '@/src/lib/api';
 import { CAMPUS_ROOMS, ROOM_MAP } from '@/src/lib/campus';
 import {
   compressIssueImage,
+  createComplaintSchema,
   createIssueSchema,
   MAX_PHOTOS,
   ticketLookupSchema,
@@ -9,10 +10,14 @@ import {
 } from '@/src/lib/validation';
 import type {
   CampusStats,
+  ComplaintStatus,
+  CreateComplaintInput,
   CreateIssueInput,
   Issue,
   IssueStatus,
+  MapIssueMarker,
   Room,
+  StudentComplaint,
   Technician,
   TicketLookupResult,
 } from '@/src/types/campus';
@@ -20,7 +25,14 @@ import type {
 const EMPTY_STATS: CampusStats = {
   total_reported: 0,
   open_count: 0,
+  pending_count: 0,
+  assigned_count: 0,
+  in_progress_count: 0,
   urgent_open_count: 0,
+  pending_verification_count: 0,
+  resolved_total_count: 0,
+  overdue_count: 0,
+  open_escalations_count: 0,
   resolved_this_week: 0,
   avg_fix_hours: null,
   room_counts: [],
@@ -51,22 +63,42 @@ export async function getTechnicians(): Promise<Technician[]> {
   return apiFetch<Technician[]>('/api/technicians');
 }
 
+export async function getWorkerRoster(): Promise<Technician[]> {
+  return apiFetch<Technician[]>('/api/auth/worker/roster');
+}
+
 export async function getIssues(filters?: {
   status?: IssueStatus | 'all';
   urgency?: string;
+  category?: string;
   building?: string;
   search?: string;
+  overdueOnly?: boolean;
   includeDemo?: boolean;
 }): Promise<Issue[]> {
   const params = new URLSearchParams();
   if (filters?.status && filters.status !== 'all') params.set('status', filters.status);
   if (filters?.urgency && filters.urgency !== 'all') params.set('urgency', filters.urgency);
+  if (filters?.category && filters.category !== 'all') params.set('category', filters.category);
   if (filters?.building && filters.building !== 'all') params.set('building', filters.building);
   if (filters?.search?.trim()) params.set('search', filters.search.trim());
+  if (filters?.overdueOnly) params.set('overdueOnly', 'true');
   if (filters?.includeDemo === false) params.set('includeDemo', 'false');
 
   const query = params.toString();
   return apiFetch<Issue[]>(query ? `/api/admin/issues?${query}` : '/api/admin/issues');
+}
+
+export async function getMapIssueMarkers(): Promise<MapIssueMarker[]> {
+  try {
+    return await apiFetch<MapIssueMarker[]>('/api/map/issues');
+  } catch {
+    return [];
+  }
+}
+
+export async function getWorkerIssues(): Promise<Issue[]> {
+  return apiFetch<Issue[]>('/api/worker/issues');
 }
 
 export async function getMyIssues(): Promise<Issue[]> {
@@ -172,6 +204,47 @@ export async function updateStatus(
   });
 }
 
+export async function workerUpdateIssueStatus(
+  issueId: string,
+  status: 'in_progress' | 'completed',
+  note?: string,
+  files: File[] = [],
+): Promise<Issue> {
+  if (files.length > MAX_PHOTOS) {
+    throw new Error(`You can attach up to ${MAX_PHOTOS} completion photos.`);
+  }
+  for (const f of files) {
+    const err = validateImageFile(f);
+    if (err) throw new Error(err);
+  }
+
+  const uploadedUrls: string[] = [];
+  for (const file of files) {
+    const url = await uploadIssuePhoto(file);
+    uploadedUrls.push(url);
+  }
+
+  return apiFetch<Issue>(`/api/worker/issues/${encodeURIComponent(issueId)}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      status,
+      note: note?.trim() || undefined,
+      completion_photo_urls: uploadedUrls.length > 0 ? uploadedUrls : undefined,
+    }),
+  });
+}
+
+export async function adminVerifyIssue(
+  issueId: string,
+  approved: boolean,
+  note?: string,
+): Promise<Issue> {
+  return apiFetch<Issue>(`/api/admin/issues/${encodeURIComponent(issueId)}/verify`, {
+    method: 'PATCH',
+    body: JSON.stringify({ approved, note: note?.trim() || undefined }),
+  });
+}
+
 export async function assignTechnician(
   issueId: string,
   technicianId: string | null,
@@ -182,13 +255,69 @@ export async function assignTechnician(
   });
 }
 
+export async function getMyComplaints(): Promise<StudentComplaint[]> {
+  try {
+    return await apiFetch<StudentComplaint[]>('/api/complaints/mine');
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      return [];
+    }
+    throw err;
+  }
+}
+
+export async function createComplaint(
+  input: CreateComplaintInput,
+): Promise<StudentComplaint> {
+  const parsed = createComplaintSchema.safeParse(input);
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message ?? 'Invalid complaint details');
+  }
+
+  return apiFetch<StudentComplaint>('/api/complaints', {
+    method: 'POST',
+    body: JSON.stringify({
+      complaint_type: parsed.data.complaint_type,
+      ticket_id: parsed.data.ticket_id || null,
+      room_id: parsed.data.room_id || null,
+      subject: parsed.data.subject,
+      message: parsed.data.message,
+    }),
+  });
+}
+
+export async function getAllComplaints(): Promise<StudentComplaint[]> {
+  return apiFetch<StudentComplaint[]>('/api/admin/complaints');
+}
+
+export async function adminUpdateComplaint(
+  id: string,
+  input: {
+    status: ComplaintStatus;
+    admin_response?: string;
+    reopen_ticket?: boolean;
+  },
+): Promise<StudentComplaint> {
+  return apiFetch<StudentComplaint>(`/api/admin/complaints/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+}
+
 export async function getStats(): Promise<CampusStats> {
   try {
     const raw = await apiFetch<Partial<CampusStats>>('/api/stats');
     return {
       total_reported: raw.total_reported ?? 0,
       open_count: raw.open_count ?? 0,
+      pending_count: raw.pending_count ?? 0,
+      assigned_count: raw.assigned_count ?? 0,
+      in_progress_count: raw.in_progress_count ?? 0,
       urgent_open_count: raw.urgent_open_count ?? 0,
+      pending_verification_count: raw.pending_verification_count ?? 0,
+      resolved_total_count: raw.resolved_total_count ?? 0,
+      overdue_count: raw.overdue_count ?? 0,
+      open_escalations_count: raw.open_escalations_count ?? 0,
       resolved_this_week: raw.resolved_this_week ?? 0,
       avg_fix_hours: raw.avg_fix_hours ?? null,
       room_counts: raw.room_counts ?? [],
