@@ -29,6 +29,7 @@ export function Navbar() {
     { label: 'Track Ticket', to: '/track' },
     { label: '3D Campus', to: '/campus-3d' },
     { label: 'Worker Portal', to: isWorker ? '/worker' : '/worker/login' },
+    { label: 'Developers', to: '/#developers' },
   ];
 
   const displayName =
@@ -65,15 +66,28 @@ export function Navbar() {
         </Link>
 
         {/* Zone 2: Clean Single-Line Nav Links */}
-        <nav className="hidden md:flex items-center gap-6" aria-label="Primary navigation">
+        <nav className="hidden lg:flex items-center gap-5 xl:gap-6" aria-label="Primary navigation">
           {navLinks.map((link) => {
             const active =
-              location.pathname === link.to ||
-              (link.to.startsWith('/worker') && location.pathname.startsWith('/worker'));
+              link.to === '/#developers'
+                ? location.pathname === '/' && location.hash === '#developers'
+                : link.to === '/'
+                  ? location.pathname === '/' && location.hash !== '#developers'
+                  : location.pathname === link.to ||
+                    (link.to.startsWith('/worker') && location.pathname.startsWith('/worker'));
             return (
               <Link
                 key={link.label}
                 to={link.to}
+                onClick={(e) => {
+                  if (link.to === '/#developers' && location.pathname === '/') {
+                    e.preventDefault();
+                    document.getElementById('developers')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    if (location.hash !== '#developers') {
+                      navigate('/#developers');
+                    }
+                  }
+                }}
                 className={`text-sm font-medium whitespace-nowrap shrink-0 transition-colors relative py-1 ${
                   active ? 'text-white' : 'text-slate-400 hover:text-slate-100'
                 }`}
@@ -179,7 +193,7 @@ export function Navbar() {
             type="button"
             onClick={() => setMobileOpen((o) => !o)}
             aria-label="Toggle navigation menu"
-            className="md:hidden w-9 h-9 rounded-xl border border-white/10 bg-white/[0.04] flex items-center justify-center text-slate-200"
+            className="lg:hidden w-9 h-9 rounded-xl border border-white/10 bg-white/[0.04] flex items-center justify-center text-slate-200"
           >
             {mobileOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
           </button>
@@ -187,12 +201,21 @@ export function Navbar() {
       </div>
 
       {mobileOpen && (
-        <nav className="md:hidden border-t border-white/[0.08] bg-[#05070D] px-4 py-3 space-y-1">
+        <nav className="lg:hidden border-t border-white/[0.08] bg-[#05070D] px-4 py-3 space-y-1">
           {navLinks.map((link) => (
             <Link
               key={link.label}
               to={link.to}
-              onClick={() => setMobileOpen(false)}
+              onClick={(e) => {
+                setMobileOpen(false);
+                if (link.to === '/#developers' && location.pathname === '/') {
+                  e.preventDefault();
+                  document.getElementById('developers')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  if (location.hash !== '#developers') {
+                    navigate('/#developers');
+                  }
+                }
+              }}
               className="block px-3 py-2.5 rounded-xl text-sm font-medium text-slate-200 hover:bg-white/[0.06]"
             >
               {link.label}

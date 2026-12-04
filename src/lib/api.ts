@@ -8,24 +8,85 @@ export class ApiError extends Error {
   }
 }
 
-// Held strictly in JS memory (never localStorage or sessionStorage) so authenticated
-// requests also succeed in strict iframe environments that restrict third-party cookies.
-let memorySessionToken: string | null = null;
+export type AuthScope = 'student' | 'worker' | 'admin' | 'default';
 
-export function setSessionToken(token: string | null): void {
-  memorySessionToken = token && token.trim() ? token.trim() : null;
+// Held strictly in JS memory (never localStorage or sessionStorage) so authenticated
+// requests also succeed in strict iframe environments and multi-portal workflows.
+const tokensByScope: Partial<Record<AuthScope, string>> = {};
+let activeScope: AuthScope = 'default';
+
+export function setActiveAuthScope(scope: AuthScope): void {
+  activeScope = scope;
 }
 
-export function getSessionToken(): string | null {
-  return memorySessionToken;
+export function getActiveAuthScope(): AuthScope {
+  return activeScope;
+}
+
+export function setSessionToken(token: string | null, scope: AuthScope = 'default'): void {
+  const clean = token && token.trim() ? token.trim() : null;
+  if (clean) {
+    tokensByScope[scope] = clean;
+    tokensByScope.default = clean;
+    if (scope !== 'default') {
+      activeScope = scope;
+    }
+  } else {
+    const prev = tokensByScope[scope];
+    delete tokensByScope[scope];
+    if (scope === 'default' || (prev && tokensByScope.default === prev)) {
+      delete tokensByScope.default;
+    }
+  }
+}
+
+export function getSessionToken(scope: AuthScope = activeScope): string | null {
+  if (scope !== 'default' && tokensByScope[scope]) {
+    return tokensByScope[scope] ?? null;
+  }
+  return tokensByScope[activeScope] ?? tokensByScope.default ?? null;
+}
+
+function resolveScopeForUrl(url: string): AuthScope {
+  if (url.startsWith('/api/admin') || url.startsWith('/api/technicians')) {
+    return 'admin';
+  }
+  if (url.startsWith('/api/worker')) {
+    return 'worker';
+  }
+  if (
+    url.startsWith('/api/issues/mine') ||
+    url.startsWith('/api/complaints/mine') ||
+    url === '/api/issues' ||
+    url === '/api/complaints'
+  ) {
+    return 'student';
+  }
+  if (url.startsWith('/api/auth/me')) {
+    const match = url.match(/[?&]scope=(student|worker|admin)\b/);
+    if (match) {
+      return match[1] as AuthScope;
+    }
+  }
+  return activeScope;
 }
 
 export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set('X-Requested-With', 'CampusCare');
 
-  if (memorySessionToken && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${memorySessionToken}`);
+  const requestScope = resolveScopeForUrl(url);
+  if (requestScope !== 'default' && !headers.has('X-Auth-Scope')) {
+    headers.set('X-Auth-Scope', requestScope);
+  }
+
+  const token =
+    requestScope !== 'default'
+      ? tokensByScope[requestScope] ?? (activeScope === 'default' ? tokensByScope.default : null) ?? null
+      : getSessionToken(activeScope);
+
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
   }
 
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
@@ -34,6 +95,7 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
 
   const response = await fetch(url, {
     ...init,
+    cache: 'no-store',
     credentials: 'include',
     headers,
   });

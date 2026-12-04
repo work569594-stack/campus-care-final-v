@@ -111,6 +111,10 @@ export interface Issue {
   created_at: string;
   updated_at: string;
   resolved_at: string | null;
+  verified_by?: string | null;
+  verified_by_name?: string | null;
+  verified_at?: string | null;
+  verification_note?: string | null;
   // Optional joined fields
   room?: Room | null;
   technician?: Technician | null;

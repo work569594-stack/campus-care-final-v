@@ -63,9 +63,28 @@ export function WorkerDashboardPage() {
 
   useEffect(() => {
     void loadTasks();
-    return subscribeToIssues(() => {
+    const unsub = subscribeToIssues(() => {
       void loadTasks();
     });
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void loadTasks();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadTasks();
+      }
+    }, 8000);
+
+    return () => {
+      unsub();
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      window.clearInterval(poll);
+    };
   }, [loadTasks]);
 
   useEffect(() => {

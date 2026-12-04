@@ -13,6 +13,8 @@ import {
   createUserSession,
   deleteSessionByToken,
   ensureAdminForPasscodeLogin,
+  getIssueById,
+  getMyIssueDetails,
   getSessionIdentityByToken,
   hasAnyAdmin,
   listAllComplaints,
@@ -81,10 +83,18 @@ const PORT =
 const HOST = cliHost || process.env.HOST || '0.0.0.0';
 const SESSION_COOKIE_NAME = 'cc_session';
 const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
+type AuthScope = 'student' | 'worker' | 'admin';
+
+const ROLE_COOKIE_MAP: Record<AuthScope, string> = {
+  student: 'cc_student_session',
+  worker: 'cc_worker_session',
+  admin: 'cc_admin_session',
+};
 
 interface AuthenticatedRequest extends Request {
   auth?: SessionIdentity | null;
   sessionToken?: string | null;
+  authScope?: AuthScope | null;
 }
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
@@ -117,28 +127,87 @@ function isRequestHttps(req: Request): boolean {
   return false;
 }
 
-function setSessionCookie(req: Request, res: Response, token: string): void {
-  const isHttps = isRequestHttps(req);
+function buildCookieString(name: string, value: string, maxAgeSeconds: number, isHttps: boolean): string {
   const parts = [
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    `${name}=${value ? encodeURIComponent(value) : ''}`,
     'Path=/',
     'HttpOnly',
-    `Max-Age=${SESSION_MAX_AGE_SECONDS}`,
+    `Max-Age=${maxAgeSeconds}`,
     isHttps ? 'SameSite=None; Secure; Partitioned' : 'SameSite=Lax',
   ];
-  res.setHeader('Set-Cookie', parts.join('; '));
+  return parts.join('; ');
 }
 
-function clearSessionCookie(req: Request, res: Response): void {
+function setSessionCookie(req: Request, res: Response, token: string, scope: AuthScope): void {
   const isHttps = isRequestHttps(req);
-  const parts = [
-    `${SESSION_COOKIE_NAME}=`,
-    'Path=/',
-    'HttpOnly',
-    'Max-Age=0',
-    isHttps ? 'SameSite=None; Secure; Partitioned' : 'SameSite=Lax',
-  ];
-  res.setHeader('Set-Cookie', parts.join('; '));
+  const roleCookie = ROLE_COOKIE_MAP[scope];
+  res.setHeader('Set-Cookie', [
+    buildCookieString(roleCookie, token, SESSION_MAX_AGE_SECONDS, isHttps),
+    buildCookieString(SESSION_COOKIE_NAME, token, SESSION_MAX_AGE_SECONDS, isHttps),
+  ]);
+}
+
+function clearSessionCookies(
+  req: Request,
+  res: Response,
+  scope: AuthScope | 'all' | null,
+  revokedToken?: string | null,
+): void {
+  const isHttps = isRequestHttps(req);
+  const cookies = parseCookies(req.headers.cookie);
+  const toClear = new Set<string>();
+
+  if (scope === 'all') {
+    toClear.add(SESSION_COOKIE_NAME);
+    toClear.add(ROLE_COOKIE_MAP.student);
+    toClear.add(ROLE_COOKIE_MAP.worker);
+    toClear.add(ROLE_COOKIE_MAP.admin);
+  } else {
+    if (scope && ROLE_COOKIE_MAP[scope]) {
+      toClear.add(ROLE_COOKIE_MAP[scope]);
+    }
+    if (!revokedToken || cookies[SESSION_COOKIE_NAME] === revokedToken) {
+      toClear.add(SESSION_COOKIE_NAME);
+    }
+    for (const cookieName of Object.values(ROLE_COOKIE_MAP)) {
+      if (revokedToken && cookies[cookieName] === revokedToken) {
+        toClear.add(cookieName);
+      }
+    }
+    if (toClear.size === 0) {
+      toClear.add(SESSION_COOKIE_NAME);
+    }
+  }
+
+  res.setHeader(
+    'Set-Cookie',
+    Array.from(toClear).map((name) => buildCookieString(name, '', 0, isHttps)),
+  );
+}
+
+function parseScopeValue(raw: unknown): AuthScope | null {
+  if (raw === 'student' || raw === 'worker' || raw === 'admin') {
+    return raw;
+  }
+  return null;
+}
+
+function resolveScopeFromRequest(req: Request): AuthScope | null {
+  if (req.path.startsWith('/admin') || req.path.startsWith('/technicians')) {
+    return 'admin';
+  }
+  if (req.path.startsWith('/worker')) {
+    return 'worker';
+  }
+  if (
+    req.path.startsWith('/issues/mine') ||
+    req.path.startsWith('/complaints/mine') ||
+    req.path === '/issues' ||
+    req.path === '/complaints'
+  ) {
+    return 'student';
+  }
+  return parseScopeValue(req.query.scope) ?? parseScopeValue(req.get('x-auth-scope'));
 }
 
 function extractBearerToken(req: Request): string | null {
@@ -151,8 +220,11 @@ function extractBearerToken(req: Request): string | null {
 function attachSession(req: AuthenticatedRequest, _res: Response, next: NextFunction): void {
   const bearerToken = extractBearerToken(req);
   const cookies = parseCookies(req.headers.cookie);
-  const cookieToken = cookies[SESSION_COOKIE_NAME] || null;
+  const scope = resolveScopeFromRequest(req);
+  const scopedCookieToken = scope ? cookies[ROLE_COOKIE_MAP[scope]] || null : null;
+  const cookieToken = scopedCookieToken || cookies[SESSION_COOKIE_NAME] || null;
   const token = bearerToken || cookieToken;
+  req.authScope = scope;
   req.sessionToken = token;
   req.auth = token ? getSessionIdentityByToken(token) : null;
   next();
@@ -183,7 +255,7 @@ function verifyMutationOrigin(req: Request, res: Response, next: NextFunction): 
   }
 
   const origin = req.get('origin');
-  if (origin && !hasCustomHeader) {
+  if (origin) {
     const allowedHosts = getAllowedHosts(req);
     try {
       const parsedOrigin = new URL(origin);
@@ -264,6 +336,7 @@ function broadcastIssuesChanged(): void {
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
+  app.set('etag', false);
 
   // Raw image upload parser before JSON parser for /api/uploads
   app.use(
@@ -274,6 +347,17 @@ async function startServer() {
     }),
   );
   app.use(express.json({ limit: '1mb' }));
+
+  // Prevent browser/proxy stale caching on dynamic API endpoints (keep uploaded images cacheable)
+  app.use('/api', (req, res, next) => {
+    if (!(req.method === 'GET' && req.path.startsWith('/uploads/'))) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, private');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+    next();
+  });
+
   app.use('/api', attachSession);
 
   // Apply origin + custom header check to mutating API routes
@@ -323,7 +407,7 @@ async function startServer() {
         role: 'student',
       });
       const session = createUserSession(identity.user.id);
-      setSessionCookie(req, res, session.token);
+      setSessionCookie(req, res, session.token, 'student');
       res.status(201).json({ ...identity, sessionToken: session.token });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to register account.';
@@ -346,7 +430,7 @@ async function startServer() {
     }
 
     const session = createUserSession(identity.user.id);
-    setSessionCookie(req, res, session.token);
+    setSessionCookie(req, res, session.token, 'student');
     res.json({ ...identity, sessionToken: session.token });
   });
 
@@ -373,7 +457,7 @@ async function startServer() {
         password: parsed.data.password,
       });
       const session = createUserSession(identity.user.id);
-      setSessionCookie(req, res, session.token);
+      setSessionCookie(req, res, session.token, 'worker');
       res.status(201).json({ ...identity, sessionToken: session.token });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to register worker account.';
@@ -401,7 +485,7 @@ async function startServer() {
     }
 
     const session = createUserSession(identity.user.id);
-    setSessionCookie(req, res, session.token);
+    setSessionCookie(req, res, session.token, 'worker');
     res.json({ ...identity, sessionToken: session.token });
   });
 
@@ -438,7 +522,7 @@ async function startServer() {
         role: 'admin',
       });
       const session = createUserSession(identity.user.id);
-      setSessionCookie(req, res, session.token);
+      setSessionCookie(req, res, session.token, 'admin');
       res.status(201).json({ ...identity, sessionToken: session.token });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to claim admin account.';
@@ -457,7 +541,7 @@ async function startServer() {
     if (envPasscode.length > 0 && timingSafeEqualStrings(parsed.data.password, envPasscode)) {
       const identity = ensureAdminForPasscodeLogin(parsed.data.email);
       const session = createUserSession(identity.user.id);
-      setSessionCookie(req, res, session.token);
+      setSessionCookie(req, res, session.token, 'admin');
       res.json({ ...identity, sessionToken: session.token });
       return;
     }
@@ -474,7 +558,7 @@ async function startServer() {
     }
 
     const session = createUserSession(identity.user.id);
-    setSessionCookie(req, res, session.token);
+    setSessionCookie(req, res, session.token, 'admin');
     res.json({ ...identity, sessionToken: session.token });
   });
 
@@ -491,10 +575,17 @@ async function startServer() {
   });
 
   app.post('/api/auth/logout', (req: AuthenticatedRequest, res) => {
-    if (req.sessionToken) {
-      deleteSessionByToken(req.sessionToken);
+    const bodyScope = req.body?.scope === 'all' ? 'all' : parseScopeValue(req.body?.scope);
+    const scope = bodyScope ?? req.authScope ?? null;
+    const cookies = parseCookies(req.headers.cookie);
+    const scopedToken =
+      scope && scope !== 'all' ? cookies[ROLE_COOKIE_MAP[scope]] || null : null;
+    const tokenToDelete = extractBearerToken(req) || scopedToken || req.sessionToken || null;
+
+    if (tokenToDelete) {
+      deleteSessionByToken(tokenToDelete);
     }
-    clearSessionCookie(req, res);
+    clearSessionCookies(req, res, scope, tokenToDelete);
     res.json({ ok: true });
   });
 
@@ -582,6 +673,20 @@ async function startServer() {
   app.get('/api/issues/mine', requireAuth, (req: AuthenticatedRequest, res) => {
     const items = listMyIssues(req.auth!.user.id);
     res.json(items);
+  });
+
+  app.get('/api/issues/mine/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+    const result = getMyIssueDetails(req.params.id, req.auth!.user.id);
+    if (!result) {
+      const existing = getIssueById(req.params.id, false);
+      if (existing) {
+        res.status(403).json({ error: 'Access denied: you can only view your own complaint record.' });
+        return;
+      }
+      res.status(404).json({ error: 'Complaint record not found.' });
+      return;
+    }
+    res.json(result);
   });
 
   app.post('/api/issues', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -799,8 +904,9 @@ async function startServer() {
 
   app.get('/api/events/stream', (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
     res.write(': connected\n\n');
 

@@ -161,7 +161,25 @@ export function AdminDashboardPage() {
     const unsub = subscribeToIssues(() => {
       void loadAll();
     });
-    return unsub;
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void loadAll();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadAll();
+      }
+    }, 8000);
+
+    return () => {
+      unsub();
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      window.clearInterval(poll);
+    };
   }, [loadAll]);
 
   const filteredIssues = useMemo(() => {
@@ -248,6 +266,7 @@ export function AdminDashboardPage() {
       setStatusNote('');
       setIssues((curr) => curr.map((i) => (i.id === updated.id ? updated : i)));
       setSelectedIssue(updated);
+      void getStats().then(setStats);
       play('success');
       pushToast({
         title: `${issue.ticket_id} updated to ${nextStatus.replace('_', ' ')}`,
@@ -273,6 +292,7 @@ export function AdminDashboardPage() {
       setStatusNote('');
       setIssues((curr) => curr.map((i) => (i.id === updated.id ? updated : i)));
       setSelectedIssue(updated);
+      void getStats().then(setStats);
       play('success');
       pushToast({
         title: approved
@@ -310,6 +330,7 @@ export function AdminDashboardPage() {
       const updated = await assignTechnician(issue.id, techId || null);
       setIssues((curr) => curr.map((i) => (i.id === updated.id ? updated : i)));
       setSelectedIssue(updated);
+      void getStats().then(setStats);
       play('toggle');
       pushToast({
         title: techObj ? `Assigned to ${techObj.name}` : 'Worker unassigned',
@@ -1283,14 +1304,14 @@ export function AdminDashboardPage() {
 
             {/* Admin Verification Panel when Worker marked Completed */}
             {selectedIssue.status === 'completed' && (
-              <div className="rounded-xl border border-indigo-400/40 bg-indigo-500/12 p-4 space-y-3">
+              <div className="rounded-xl border border-purple-400/40 bg-purple-500/12 p-4 space-y-3">
                 <div className="flex items-start gap-2">
-                  <ShieldCheck className="w-4 h-4 text-indigo-300 shrink-0 mt-0.5" />
+                  <ShieldCheck className="w-4 h-4 text-purple-300 shrink-0 mt-0.5" />
                   <div>
-                    <p className="text-xs font-semibold text-indigo-100">
+                    <p className="text-xs font-semibold text-purple-100">
                       Admin Verification Required
                     </p>
-                    <p className="text-[11px] text-indigo-200/80 mt-0.5">
+                    <p className="text-[11px] text-purple-200/80 mt-0.5">
                       {selectedIssue.technician?.name ?? 'The assigned worker'} marked this task Completed. Verify the repair before closing it as Resolved.
                     </p>
                   </div>
@@ -1300,7 +1321,7 @@ export function AdminDashboardPage() {
                     type="button"
                     disabled={savingDrawer}
                     onClick={() => void handleVerifyTask(selectedIssue, true)}
-                    className="py-2 px-3 rounded-xl text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-100 inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    className="py-2 px-3 rounded-xl text-xs font-semibold bg-green-500/20 hover:bg-green-500/30 border border-green-400/40 text-green-100 inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>Verify &amp; Resolve</span>
@@ -1315,6 +1336,24 @@ export function AdminDashboardPage() {
                     <span>Return to Worker</span>
                   </button>
                 </div>
+              </div>
+            )}
+
+            {selectedIssue.status === 'resolved' && (
+              <div className="rounded-xl border border-green-400/35 bg-green-500/12 p-3.5 space-y-1 text-xs text-green-200">
+                <p className="font-semibold text-green-100 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-green-300 shrink-0" />
+                  <span>Verified &amp; Resolved</span>
+                </p>
+                <p className="text-green-200/85">
+                  Verified by {selectedIssue.verified_by_name ?? 'Admin'} ·{' '}
+                  {new Date(
+                    selectedIssue.verified_at ?? selectedIssue.resolved_at ?? selectedIssue.updated_at,
+                  ).toLocaleString()}
+                </p>
+                {selectedIssue.verification_note && (
+                  <p className="text-green-100/80">{selectedIssue.verification_note}</p>
+                )}
               </div>
             )}
 

@@ -114,7 +114,10 @@ db.exec(`
     idempotency_key TEXT UNIQUE,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    resolved_at TEXT
+    resolved_at TEXT,
+    verified_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    verified_at TEXT,
+    verification_note TEXT
   );
 
   CREATE TABLE IF NOT EXISTS issue_events (
@@ -266,9 +269,22 @@ function migrateExistingSchema(): void {
     }
   }
 
-  const latestIssuesSql = getTableSql('issues');
-  if (latestIssuesSql && !latestIssuesSql.includes('completion_photo_urls')) {
+  const issueCols = new Set(
+    (
+      db.prepare('PRAGMA table_info(issues)').all() as Array<{ name: string }>
+    ).map((col) => col.name),
+  );
+  if (issueCols.size > 0 && !issueCols.has('completion_photo_urls')) {
     db.exec("ALTER TABLE issues ADD COLUMN completion_photo_urls TEXT NOT NULL DEFAULT '[]';");
+  }
+  if (issueCols.size > 0 && !issueCols.has('verified_by')) {
+    db.exec('ALTER TABLE issues ADD COLUMN verified_by TEXT REFERENCES users(id) ON DELETE SET NULL;');
+  }
+  if (issueCols.size > 0 && !issueCols.has('verified_at')) {
+    db.exec('ALTER TABLE issues ADD COLUMN verified_at TEXT;');
+  }
+  if (issueCols.size > 0 && !issueCols.has('verification_note')) {
+    db.exec('ALTER TABLE issues ADD COLUMN verification_note TEXT;');
   }
 }
 
@@ -929,6 +945,10 @@ interface JoinedIssueRow {
   created_at: string;
   updated_at: string;
   resolved_at: string | null;
+  verified_by: string | null;
+  verified_at: string | null;
+  verification_note: string | null;
+  verifier_name: string | null;
   room_name: string | null;
   room_type: Room['type'] | null;
   room_floor: Room['floor'] | null;
@@ -950,6 +970,7 @@ const ISSUE_JOIN_SELECT = `
   SELECT
     i.*,
     (SELECT MAX(e.created_at) FROM issue_events e WHERE e.issue_id = i.id AND e.status = 'assigned') AS assigned_at,
+    vp.full_name AS verifier_name,
     r.name AS room_name,
     r.type AS room_type,
     r.floor AS room_floor,
@@ -966,6 +987,7 @@ const ISSUE_JOIN_SELECT = `
     p.email AS reporter_email,
     p.enrollment_no AS reporter_enrollment_no
   FROM issues i
+  LEFT JOIN profiles vp ON vp.id = i.verified_by
   LEFT JOIN rooms r ON r.id = i.room_id
   LEFT JOIN technicians t ON t.id = i.assigned_to
   LEFT JOIN profiles p ON p.id = i.reporter_id
@@ -1009,6 +1031,10 @@ function mapJoinedIssue(row: JoinedIssueRow, includeReporterPii = false): Issue 
     created_at: row.created_at,
     updated_at: row.updated_at,
     resolved_at: row.resolved_at,
+    verified_by: row.verified_by ?? null,
+    verified_by_name: row.verifier_name ?? null,
+    verified_at: row.verified_at ?? null,
+    verification_note: row.verification_note ?? null,
     room: row.room_name
       ? {
           id: row.room_id,
@@ -1141,6 +1167,26 @@ export function getIssueById(issueId: string, includeReporterPii = true): Issue 
   return row ? mapJoinedIssue(row, includeReporterPii) : null;
 }
 
+export function getMyIssueDetails(issueId: string, userId: string): TicketLookupResult | null {
+  const row = db
+    .prepare(`${ISSUE_JOIN_SELECT} WHERE i.id = ? AND i.reporter_id = ?`)
+    .get(issueId, userId) as unknown as JoinedIssueRow | undefined;
+
+  if (!row) return null;
+
+  const issue = mapJoinedIssue(row, true);
+  const events = db
+    .prepare('SELECT id, issue_id, status, note, actor_id, created_at FROM issue_events WHERE issue_id = ? ORDER BY created_at ASC')
+    .all(issue.id) as unknown as IssueEvent[];
+
+  return {
+    issue,
+    room: issue.room ?? null,
+    technician: issue.technician ?? null,
+    events,
+  };
+}
+
 export function lookupTicket(ticketId: string): TicketLookupResult | null {
   const normalized = ticketId.trim().toUpperCase();
   const row = db
@@ -1259,22 +1305,24 @@ export function updateIssueStatus(
   }
 
   const now = new Date().toISOString();
-  const resolvedAt = status === 'resolved' ? now : null;
+  const isResolved = status === 'resolved';
+  const resolvedAt = isResolved ? now : null;
+  const verifiedBy = isResolved ? actorId : null;
+  const verifiedAt = isResolved ? now : null;
   const eventNote =
     note?.trim() ||
-    (status === 'resolved'
-      ? existing.status === 'completed'
-        ? 'Verified and marked resolved by Admin'
-        : 'Verified and marked resolved by Admin'
+    (isResolved
+      ? 'Verified and marked resolved by Admin'
       : status === 'completed'
         ? 'Marked completed (awaiting Admin verification)'
         : `Status updated to ${status.replace('_', ' ')}`);
+  const verificationNote = isResolved ? eventNote : null;
 
   db.exec('BEGIN');
   try {
     db.prepare(
-      'UPDATE issues SET status = ?, updated_at = ?, resolved_at = ? WHERE id = ?',
-    ).run(status, now, resolvedAt, issueId);
+      'UPDATE issues SET status = ?, updated_at = ?, resolved_at = ?, verified_by = ?, verified_at = ?, verification_note = ? WHERE id = ?',
+    ).run(status, now, resolvedAt, verifiedBy, verifiedAt, verificationNote, issueId);
 
     db.prepare(
       'INSERT INTO issue_events (id, issue_id, status, note, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
@@ -1339,7 +1387,7 @@ export function workerUpdateIssueStatus(
   db.exec('BEGIN');
   try {
     db.prepare(
-      'UPDATE issues SET status = ?, completion_photo_urls = ?, updated_at = ?, resolved_at = NULL WHERE id = ?',
+      'UPDATE issues SET status = ?, completion_photo_urls = ?, updated_at = ?, resolved_at = NULL, verified_by = NULL, verified_at = NULL, verification_note = NULL WHERE id = ?',
     ).run(status, JSON.stringify(mergedCompletionPhotos), now, issueId);
 
     db.prepare(
@@ -1377,6 +1425,11 @@ export function verifyCompletedIssue(
   const nextStatus: IssueStatus = approved ? 'resolved' : 'in_progress';
   const now = new Date().toISOString();
   const resolvedAt = approved ? now : null;
+  const verifiedBy = approved ? adminUserId : null;
+  const verifiedAt = approved ? now : null;
+  const verificationNote = approved
+    ? note?.trim() || 'Work verified by Admin and officially marked Resolved'
+    : null;
   const eventNote = approved
     ? note?.trim()
       ? `Verified by Admin: ${note.trim()}`
@@ -1388,8 +1441,8 @@ export function verifyCompletedIssue(
   db.exec('BEGIN');
   try {
     db.prepare(
-      'UPDATE issues SET status = ?, updated_at = ?, resolved_at = ? WHERE id = ?',
-    ).run(nextStatus, now, resolvedAt, issueId);
+      'UPDATE issues SET status = ?, updated_at = ?, resolved_at = ?, verified_by = ?, verified_at = ?, verification_note = ? WHERE id = ?',
+    ).run(nextStatus, now, resolvedAt, verifiedBy, verifiedAt, verificationNote, issueId);
 
     db.prepare(
       'INSERT INTO issue_events (id, issue_id, status, note, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
@@ -1609,7 +1662,7 @@ export function createComplaintRecord(
       (linkedIssueStatus === 'completed' || linkedIssueStatus === 'resolved')
     ) {
       db.prepare(
-        "UPDATE issues SET status = 'reported', updated_at = ?, resolved_at = NULL WHERE id = ?",
+        "UPDATE issues SET status = 'reported', updated_at = ?, resolved_at = NULL, verified_by = NULL, verified_at = NULL, verification_note = NULL WHERE id = ?",
       ).run(now, linkedIssueId);
 
       db.prepare(
@@ -1683,7 +1736,7 @@ export function updateComplaintAdmin(
 
     if (input.reopen_ticket && existing.issue_id) {
       db.prepare(
-        "UPDATE issues SET status = 'reported', updated_at = ?, resolved_at = NULL WHERE id = ?",
+        "UPDATE issues SET status = 'reported', updated_at = ?, resolved_at = NULL, verified_by = NULL, verified_at = NULL, verification_note = NULL WHERE id = ?",
       ).run(now, existing.issue_id);
 
       db.prepare(

@@ -1,14 +1,17 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion } from 'motion/react';
 import {
+  CalendarCheck2,
   CheckCheck,
   CheckCircle2,
   Clock,
   MapPin,
   MessageSquareWarning,
   Phone,
+  RefreshCw,
   Search,
+  ShieldCheck,
   UserCheck,
   Wrench,
 } from 'lucide-react';
@@ -35,7 +38,16 @@ const TIMELINE_LABELS: Record<IssueStatus, string> = {
   assigned: 'Assigned',
   in_progress: 'Work in Progress',
   completed: 'Awaiting Verification',
-  resolved: 'Verified Resolved',
+  resolved: 'Resolved (Admin Verified)',
+};
+
+const TIMELINE_STAGE_STYLE: Record<IssueStatus, string> = {
+  reported: 'bg-slate-500/20 border-slate-400 text-slate-200',
+  acknowledged: 'bg-slate-500/20 border-slate-400 text-slate-200',
+  assigned: 'bg-orange-500/20 border-orange-400 text-orange-300',
+  in_progress: 'bg-blue-500/20 border-blue-400 text-blue-300',
+  completed: 'bg-purple-500/20 border-purple-400 text-purple-300',
+  resolved: 'bg-green-500/20 border-green-400 text-green-300',
 };
 
 export function TrackPage() {
@@ -52,55 +64,98 @@ export function TrackPage() {
 
   const [myIssues, setMyIssues] = useState<Issue[]>([]);
   const [loadingMyIssues, setLoadingMyIssues] = useState(false);
+  const [refreshingSync, setRefreshingSync] = useState(false);
+
+  const activeTicketRef = useRef<string>(initialTicket);
+  const detailSectionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    activeTicketRef.current = lookupResult?.issue.ticket_id ?? initialTicket;
+  }, [lookupResult?.issue.ticket_id, initialTicket]);
 
   const performLookup = useCallback(
-    async (ticket: string) => {
-      if (!ticket.trim()) return;
-      setSearching(true);
-      setLookupError(null);
+    async (ticket: string, opts: { silent?: boolean; syncUrl?: boolean } = {}) => {
+      const normalized = ticket.trim().toUpperCase();
+      if (!normalized) return;
+
+      if (!opts.silent) {
+        setSearching(true);
+        setLookupError(null);
+      }
+
       try {
-        const res = await getIssueByTicket(ticket);
+        const res = await getIssueByTicket(normalized);
         if (!res) {
-          setLookupResult(null);
-          setLookupError(`No ticket found matching ${ticket.toUpperCase()}.`);
+          if (!opts.silent) {
+            setLookupResult(null);
+            setLookupError(`No ticket found matching ${normalized}.`);
+          }
         } else {
+          setLookupError(null);
           setLookupResult(res);
-          setSearchParams({ ticket: res.issue.ticket_id }, { replace: true });
+          activeTicketRef.current = res.issue.ticket_id;
+          if (opts.syncUrl !== false) {
+            setSearchParams({ ticket: res.issue.ticket_id }, { replace: true });
+          }
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to search ticket';
-        setLookupError(msg);
-        pushToast({ title: msg, variant: 'error' });
+        if (!opts.silent) {
+          const msg = err instanceof Error ? err.message : 'Unable to search ticket';
+          setLookupError(msg);
+          pushToast({ title: msg, variant: 'error' });
+        }
       } finally {
-        setSearching(false);
+        if (!opts.silent) {
+          setSearching(false);
+        }
       }
     },
     [pushToast, setSearchParams],
   );
 
-  const loadMyIssues = useCallback(async () => {
-    if (!user) {
-      setMyIssues([]);
-      return;
-    }
-    setLoadingMyIssues(true);
-    try {
-      const list = await getMyIssues();
-      setMyIssues(list);
-    } catch (err) {
-      pushToast({
-        title: 'Unable to load your reports',
-        description: err instanceof Error ? err.message : undefined,
-        variant: 'error',
-      });
-    } finally {
-      setLoadingMyIssues(false);
-    }
-  }, [user, pushToast]);
+  const loadMyIssues = useCallback(
+    async (opts: { silent?: boolean } = {}) => {
+      if (!user) {
+        setMyIssues([]);
+        return;
+      }
+      if (!opts.silent) {
+        setLoadingMyIssues(true);
+      }
+      try {
+        const list = await getMyIssues();
+        setMyIssues(list);
+      } catch (err) {
+        if (!opts.silent) {
+          pushToast({
+            title: 'Unable to load your reports',
+            description: err instanceof Error ? err.message : undefined,
+            variant: 'error',
+          });
+        }
+      } finally {
+        if (!opts.silent) {
+          setLoadingMyIssues(false);
+        }
+      }
+    },
+    [user, pushToast],
+  );
+
+  const syncAll = useCallback(
+    async (silent = true) => {
+      const activeTicket = activeTicketRef.current;
+      await Promise.all([
+        loadMyIssues({ silent }),
+        activeTicket ? performLookup(activeTicket, { silent, syncUrl: false }) : Promise.resolve(),
+      ]);
+    },
+    [loadMyIssues, performLookup],
+  );
 
   useEffect(() => {
     if (initialTicket) {
-      void performLookup(initialTicket);
+      void performLookup(initialTicket, { syncUrl: false });
     }
   }, [initialTicket, performLookup]);
 
@@ -110,18 +165,63 @@ export function TrackPage() {
 
   useEffect(() => {
     const unsub = subscribeToIssues(() => {
-      if (lookupResult?.issue.ticket_id) {
-        void performLookup(lookupResult.issue.ticket_id);
-      }
-      void loadMyIssues();
+      void syncAll(true);
     });
-    return unsub;
-  }, [lookupResult?.issue.ticket_id, performLookup, loadMyIssues]);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void syncAll(true);
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    // Fallback polling ensures status stays fresh even if an intermediate proxy buffers SSE
+    const pollInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncAll(true);
+      }
+    }, 6000);
+
+    return () => {
+      unsub();
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.clearInterval(pollInterval);
+    };
+  }, [syncAll]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     void performLookup(ticketQuery);
   };
+
+  const handleManualRefresh = async () => {
+    setRefreshingSync(true);
+    try {
+      await syncAll(true);
+    } finally {
+      setRefreshingSync(false);
+    }
+  };
+
+  const mySummary = useMemo(() => {
+    let resolved = 0;
+    let awaitingVerification = 0;
+    let active = 0;
+    for (const item of myIssues) {
+      if (item.status === 'resolved') resolved += 1;
+      else if (item.status === 'completed') awaitingVerification += 1;
+      else active += 1;
+    }
+    return {
+      total: myIssues.length,
+      active,
+      awaitingVerification,
+      resolved,
+    };
+  }, [myIssues]);
 
   const currentStageIdx = lookupResult
     ? TIMELINE_ORDER.indexOf(lookupResult.issue.status)
@@ -134,7 +234,7 @@ export function TrackPage() {
         <div className="space-y-1.5">
           <h1 className="font-display text-3xl font-bold text-white">Track campus complaints</h1>
           <p className="text-sm text-slate-400">
-            Enter any ticket ID (such as CC-2048) for live status, assigned worker details, or submit an escalation if an issue remains unresolved.
+            Enter any ticket ID (such as CC-2048) for live status, assigned worker details, Admin verification status, or escalate unresolved issues.
           </p>
         </div>
       </div>
@@ -173,6 +273,7 @@ export function TrackPage() {
       {/* Ticket Detail & Animated Timeline */}
       {lookupResult && (
         <motion.div
+          ref={detailSectionRef}
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
@@ -202,13 +303,56 @@ export function TrackPage() {
               <span>{lookupResult.issue.category}</span>
               <span className="text-slate-400">·</span>
               <span className="font-mono-tabular text-slate-400">
-                {new Date(lookupResult.issue.created_at).toLocaleString()}
+                Submitted: {new Date(lookupResult.issue.created_at).toLocaleString()}
               </span>
             </div>
 
             <p className="text-sm text-slate-300 leading-relaxed">
               {lookupResult.issue.description}
             </p>
+
+            {/* Admin Verification & Resolution Details Banner */}
+            {lookupResult.issue.status === 'resolved' && (
+              <div className="rounded-xl border border-green-400/35 bg-green-500/12 p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-green-300 font-semibold text-sm">
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span>Officially Verified &amp; Resolved</span>
+                  </div>
+                  {(lookupResult.issue.resolved_at || lookupResult.issue.verified_at) && (
+                    <span className="inline-flex items-center gap-1.5 font-mono-tabular text-xs text-green-200/90">
+                      <CalendarCheck2 className="w-3.5 h-3.5" />
+                      {new Date(
+                        lookupResult.issue.verified_at ??
+                          lookupResult.issue.resolved_at ??
+                          lookupResult.issue.updated_at,
+                      ).toLocaleString()}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-green-100/90">
+                  Verified by{' '}
+                  <strong className="text-white">
+                    {lookupResult.issue.verified_by_name ?? 'MITS Estates Administrator'}
+                  </strong>
+                  {lookupResult.issue.verification_note
+                    ? ` — ${lookupResult.issue.verification_note}`
+                    : ' — Maintenance task inspected and approved as resolved.'}
+                </p>
+              </div>
+            )}
+
+            {lookupResult.issue.status === 'completed' && (
+              <div className="rounded-xl border border-purple-400/35 bg-purple-500/12 p-4 flex items-start gap-2.5 text-xs text-purple-200">
+                <CheckCheck className="w-4 h-4 shrink-0 mt-0.5 text-purple-300" />
+                <div>
+                  <p className="font-semibold text-purple-100">Work Completed — Awaiting Admin Verification</p>
+                  <p className="text-purple-200/80 mt-0.5">
+                    The assigned worker marked this task completed. It will move to Green &ldquo;Resolved&rdquo; once an administrator verifies the fix.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {lookupResult.issue.photo_urls && lookupResult.issue.photo_urls.length > 0 && (
               <div className="space-y-1.5">
@@ -313,7 +457,7 @@ export function TrackPage() {
             <div className="space-y-4">
               {TIMELINE_ORDER.map((stage, idx) => {
                 const reached = idx <= currentStageIdx;
-                const event = lookupResult.events.find((e) => e.status === stage);
+                const event = [...lookupResult.events].reverse().find((e) => e.status === stage);
                 return (
                   <motion.div
                     key={stage}
@@ -326,14 +470,14 @@ export function TrackPage() {
                       <div
                         className={`w-7 h-7 rounded-full flex items-center justify-center border ${
                           reached
-                            ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
+                            ? TIMELINE_STAGE_STYLE[stage]
                             : 'bg-white/[0.03] border-white/10 text-slate-600'
                         }`}
                       >
                         {stage === 'resolved' && reached ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                          <CheckCircle2 className="w-4 h-4 text-green-300" />
                         ) : stage === 'completed' && reached ? (
-                          <CheckCheck className="w-3.5 h-3.5 text-indigo-300" />
+                          <CheckCheck className="w-3.5 h-3.5 text-purple-300" />
                         ) : reached ? (
                           <UserCheck className="w-3.5 h-3.5" />
                         ) : (
@@ -380,9 +524,30 @@ export function TrackPage() {
 
       {/* My Reports Section */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between gap-4">
-          <h2 className="font-display text-xl font-semibold text-white">My reports</h2>
-          {!user && (
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="font-display text-xl font-semibold text-white">My reports</h2>
+            {user && myIssues.length > 0 && (
+              <p className="text-xs text-slate-400 font-mono-tabular">
+                Total: <span className="text-white">{mySummary.total}</span> · Active:{' '}
+                <span className="text-blue-300">{mySummary.active}</span> · Awaiting Verification:{' '}
+                <span className="text-purple-300">{mySummary.awaitingVerification}</span> · Resolved:{' '}
+                <span className="text-green-300">{mySummary.resolved}</span>
+              </p>
+            )}
+          </div>
+
+          {user ? (
+            <button
+              type="button"
+              onClick={() => void handleManualRefresh()}
+              disabled={refreshingSync}
+              className="px-3 py-1.5 rounded-xl border border-white/12 bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-cyan-300 ${refreshingSync ? 'animate-spin' : ''}`} />
+              <span>Sync status</span>
+            </button>
+          ) : (
             <Link to="/login?next=/track" className="text-xs font-medium text-cyan-300 hover:underline">
               Sign in to view your personal reports
             </Link>
@@ -418,8 +583,15 @@ export function TrackPage() {
                 onClick={() => {
                   setTicketQuery(issue.ticket_id);
                   void performLookup(issue.ticket_id);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                className="glass-card glass-card-hover rounded-2xl p-5 text-left space-y-3"
+                className={`glass-card glass-card-hover rounded-2xl p-5 text-left space-y-3 border ${
+                  lookupResult?.issue.id === issue.id
+                    ? 'border-cyan-400/50 bg-cyan-500/[0.04]'
+                    : issue.status === 'resolved'
+                      ? 'border-green-400/25'
+                      : 'border-white/[0.08]'
+                }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono-tabular text-xs font-semibold text-cyan-300">
@@ -427,7 +599,9 @@ export function TrackPage() {
                   </span>
                   <StatusBadge status={issue.status} />
                 </div>
+
                 <p className="text-sm font-semibold text-white line-clamp-1">{issue.title}</p>
+
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                   <span>{issue.room?.name ?? issue.room_id}</span>
                   <span>·</span>
@@ -440,9 +614,24 @@ export function TrackPage() {
                   )}
                   <span>·</span>
                   <span className="font-mono-tabular">
-                    {new Date(issue.created_at).toLocaleDateString()}
+                    Reported: {new Date(issue.created_at).toLocaleDateString()}
                   </span>
                 </div>
+
+                {issue.status === 'resolved' && (
+                  <div className="pt-2 border-t border-green-400/15 flex flex-wrap items-center justify-between gap-2 text-[11px] text-green-300">
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      Verified by {issue.verified_by_name ?? 'Admin'}
+                    </span>
+                    <span className="font-mono-tabular text-green-200/80">
+                      Resolved{' '}
+                      {new Date(
+                        issue.verified_at ?? issue.resolved_at ?? issue.updated_at,
+                      ).toLocaleDateString()}
+                    </span>
+                  </div>
+                )}
               </button>
             ))}
           </div>

@@ -15,32 +15,32 @@ const STATUS_META: Record<
 > = {
   reported: {
     label: 'Pending',
-    colorClass: 'text-amber-200 bg-amber-500/12 border-amber-400/30',
+    colorClass: 'text-slate-200 bg-slate-500/15 border-slate-400/35',
     Icon: CircleDot,
   },
   acknowledged: {
     label: 'Acknowledged',
-    colorClass: 'text-violet-300 bg-violet-500/12 border-violet-400/30',
+    colorClass: 'text-slate-300 bg-slate-500/12 border-slate-400/30',
     Icon: Clock,
   },
   assigned: {
     label: 'Assigned',
-    colorClass: 'text-cyan-300 bg-cyan-500/12 border-cyan-400/30',
+    colorClass: 'text-orange-300 bg-orange-500/15 border-orange-400/35',
     Icon: UserCheck,
   },
   in_progress: {
     label: 'Work in Progress',
-    colorClass: 'text-sky-300 bg-sky-500/15 border-sky-400/35',
+    colorClass: 'text-blue-300 bg-blue-500/15 border-blue-400/35',
     Icon: Wrench,
   },
   completed: {
     label: 'Awaiting Verification',
-    colorClass: 'text-indigo-300 bg-indigo-500/15 border-indigo-400/35',
+    colorClass: 'text-purple-300 bg-purple-500/15 border-purple-400/35',
     Icon: CheckCheck,
   },
   resolved: {
     label: 'Resolved',
-    colorClass: 'text-emerald-300 bg-emerald-500/12 border-emerald-400/30',
+    colorClass: 'text-green-300 bg-green-500/15 border-green-400/40',
     Icon: CheckCircle2,
   },
 };

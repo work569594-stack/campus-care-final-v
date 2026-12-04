@@ -337,11 +337,20 @@ export function subscribeToIssues(onChange: () => void): () => void {
   }
 
   const source = new EventSource('/api/events/stream');
+  let openedOnce = false;
   const handler = () => onChange();
+  const handleOpen = () => {
+    if (openedOnce) {
+      onChange();
+    }
+    openedOnce = true;
+  };
   source.addEventListener('issues_changed', handler);
+  source.addEventListener('open', handleOpen);
 
   return () => {
     source.removeEventListener('issues_changed', handler);
+    source.removeEventListener('open', handleOpen);
     source.close();
   };
 }

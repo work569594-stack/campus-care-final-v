@@ -1,5 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiFetch, setSessionToken } from '@/src/lib/api';
+import { useLocation } from 'react-router-dom';
+import {
+  apiFetch,
+  getActiveAuthScope,
+  setActiveAuthScope,
+  setSessionToken,
+  type AuthScope,
+} from '@/src/lib/api';
 import type { Profile, Technician, TechnicianSpecialty } from '@/src/types/campus';
 
 export interface AuthUser {
@@ -74,7 +81,19 @@ function normalizeUser(raw: AuthResponsePayload['user']): AuthUser | null {
   };
 }
 
+function getScopeForPathname(pathname: string): AuthScope {
+  if (pathname.startsWith('/admin')) return 'admin';
+  if (pathname.startsWith('/worker')) return 'worker';
+  if (pathname.startsWith('/track') || pathname.startsWith('/report') || pathname.startsWith('/login')) {
+    return 'student';
+  }
+  return 'default';
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const location = useLocation();
+  const routeScope = getScopeForPathname(location.pathname);
+
   const [user, setUser] = useState<AuthUser | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -82,45 +101,61 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [technician, setTechnician] = useState<Technician | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const applyAuthPayload = useCallback((payload: AuthResponsePayload): AuthUser | null => {
-    const nextUser = normalizeUser(payload.user);
-    if (!nextUser) {
-      setSessionToken(null);
-    } else if (payload.sessionToken) {
-      setSessionToken(payload.sessionToken);
-    }
-    setUser(nextUser);
-    setProfile(payload.profile ?? null);
-    setIsAdmin(Boolean(payload.isAdmin));
-    setIsWorker(Boolean(payload.isWorker));
-    setTechnician(payload.technician ?? null);
-    return nextUser;
-  }, []);
+  const applyAuthPayload = useCallback(
+    (payload: AuthResponsePayload, scope: AuthScope = getActiveAuthScope()): AuthUser | null => {
+      const nextUser = normalizeUser(payload.user);
+      if (!nextUser) {
+        setSessionToken(null, scope);
+      } else if (payload.sessionToken) {
+        setSessionToken(payload.sessionToken, scope);
+      }
+      setUser(nextUser);
+      setProfile(payload.profile ?? null);
+      setIsAdmin(Boolean(payload.isAdmin));
+      setIsWorker(Boolean(payload.isWorker));
+      setTechnician(payload.technician ?? null);
+      return nextUser;
+    },
+    [],
+  );
+
+  const fetchMeForScope = useCallback(
+    async (scope: AuthScope) => {
+      setActiveAuthScope(scope);
+      const url = scope === 'default' ? '/api/auth/me' : `/api/auth/me?scope=${scope}`;
+      const payload = await apiFetch<AuthResponsePayload>(url);
+      applyAuthPayload(payload, scope);
+    },
+    [applyAuthPayload],
+  );
 
   const refreshProfile = useCallback(async () => {
+    const scope = getScopeForPathname(location.pathname);
     try {
-      const payload = await apiFetch<AuthResponsePayload>('/api/auth/me');
-      applyAuthPayload(payload);
+      await fetchMeForScope(scope);
     } catch {
-      setSessionToken(null);
+      setSessionToken(null, scope);
       setUser(null);
       setProfile(null);
       setIsAdmin(false);
       setIsWorker(false);
       setTechnician(null);
     }
-  }, [applyAuthPayload]);
+  }, [fetchMeForScope, location.pathname]);
 
   useEffect(() => {
     let active = true;
-    apiFetch<AuthResponsePayload>('/api/auth/me')
+    setActiveAuthScope(routeScope);
+    const url = routeScope === 'default' ? '/api/auth/me' : `/api/auth/me?scope=${routeScope}`;
+
+    apiFetch<AuthResponsePayload>(url)
       .then((payload) => {
         if (!active) return;
-        applyAuthPayload(payload);
+        applyAuthPayload(payload, routeScope);
       })
       .catch(() => {
         if (!active) return;
-        setSessionToken(null);
+        setSessionToken(null, routeScope);
         setUser(null);
         setProfile(null);
         setIsAdmin(false);
@@ -134,7 +169,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [applyAuthPayload]);
+  }, [routeScope, applyAuthPayload]);
 
   const signIn = useCallback(
     async (email: string, password: string): Promise<AuthUser> => {
@@ -142,7 +177,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       });
-      const nextUser = applyAuthPayload(payload);
+      const nextUser = applyAuthPayload(payload, 'student');
       if (!nextUser) {
         throw new Error('Unable to establish user session.');
       }
@@ -162,7 +197,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         body: JSON.stringify(params),
       });
-      const nextUser = applyAuthPayload(payload);
+      const nextUser = applyAuthPayload(payload, 'student');
       if (!nextUser) {
         throw new Error('Unable to create user session.');
       }
@@ -177,7 +212,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       });
-      const nextUser = applyAuthPayload(payload);
+      const nextUser = applyAuthPayload(payload, 'worker');
       if (!nextUser) {
         throw new Error('Unable to establish worker session.');
       }
@@ -199,7 +234,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         body: JSON.stringify(params),
       });
-      const nextUser = applyAuthPayload(payload);
+      const nextUser = applyAuthPayload(payload, 'worker');
       if (!nextUser) {
         throw new Error('Unable to create worker session.');
       }
@@ -214,7 +249,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       });
-      const nextUser = applyAuthPayload(payload);
+      const nextUser = applyAuthPayload(payload, 'admin');
       if (!nextUser) {
         throw new Error('Unable to establish staff session.');
       }
@@ -233,7 +268,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         body: JSON.stringify(params),
       });
-      const nextUser = applyAuthPayload(payload);
+      const nextUser = applyAuthPayload(payload, 'admin');
       if (!nextUser) {
         throw new Error('Unable to establish staff admin session.');
       }
@@ -243,17 +278,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
+    const scope = getScopeForPathname(location.pathname);
     try {
-      await apiFetch('/api/auth/logout', { method: 'POST' });
+      await apiFetch('/api/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify({ scope }),
+      });
     } finally {
-      setSessionToken(null);
+      setSessionToken(null, scope);
       setUser(null);
       setProfile(null);
       setIsAdmin(false);
       setIsWorker(false);
       setTechnician(null);
     }
-  }, []);
+  }, [location.pathname]);
 
   return (
     <AuthContext.Provider
