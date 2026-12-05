@@ -25,6 +25,8 @@ import {
   type Campus3DControlApi,
   type CampusBuildingSelection,
 } from '@/src/components/Campus3DScene';
+import { EnvControlPanel } from '@/src/components/campus3d/EnvControlPanel';
+import { type CampusEnvironmentState } from '@/src/components/campus3d/types';
 import { FloorPlanSVG } from '@/src/components/FloorPlanSVG';
 import { StatusBadge, UrgencyBadge } from '@/src/components/StatusBadge';
 import { getMapIssueMarkers, getRooms, getStats, subscribeToIssues } from '@/src/lib/data';
@@ -80,8 +82,43 @@ export function Campus3DPage() {
   const [mapIssues, setMapIssues] = useState<MapIssueMarker[]>([]);
 
   const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
-  const [daylightMode, setDaylightMode] = useState(true);
+  const [envState, setEnvState] = useState<CampusEnvironmentState>({
+    timeHours: 14.5,
+    liveTime: false,
+    weather: 'clear',
+    season: 'auto',
+    livingScene: true,
+    lockAngle: false,
+  });
+  const daylightMode = envState.timeHours >= 6 && envState.timeHours < 18.5;
   const [compassDeg, setCompassDeg] = useState(0);
+
+  const patchEnvState = useCallback((patch: Partial<CampusEnvironmentState>) => {
+    setEnvState((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const toggleDayNightPreset = useCallback(() => {
+    setEnvState((prev) => {
+      const isCurrentlyDay = prev.timeHours >= 6 && prev.timeHours < 18.5;
+      return {
+        ...prev,
+        liveTime: false,
+        timeHours: isCurrentlyDay ? 22.0 : 12.5,
+      };
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!envState.liveTime) return;
+    const syncClock = () => {
+      const now = new Date();
+      const dec = now.getHours() + now.getMinutes() / 60 + now.getSeconds() / 3600;
+      setEnvState((prev) => (prev.liveTime ? { ...prev, timeHours: dec } : prev));
+    };
+    syncClock();
+    const id = window.setInterval(syncClock, 15000);
+    return () => window.clearInterval(id);
+  }, [envState.liveTime]);
 
   const [selected, setSelected] = useState<CampusBuildingSelection | null>(() =>
     typeof window !== 'undefined' && window.innerWidth < 640
@@ -306,7 +343,7 @@ export function Campus3DPage() {
 
             <button
               type="button"
-              onClick={() => setDaylightMode((d) => !d)}
+              onClick={toggleDayNightPreset}
               className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium border border-white/10 bg-white/[0.03] text-slate-300 hover:text-white transition-colors"
             >
               <span className="inline-flex items-center gap-2">
@@ -361,6 +398,7 @@ export function Campus3DPage() {
             hideTopHint
             hideCameraDock
             daylightMode={daylightMode}
+            environment={envState}
             controlsApiRef={controlsApiRef}
             onAzimuthChange={setCompassDeg}
             onHoverChange={setHoveredText}
@@ -537,20 +575,32 @@ export function Campus3DPage() {
           </div>
         </div>
 
-        {/* Subtle Hover / Active Location Chip on mobile/top */}
+        {/* Subtle Hover / Active Location Chip */}
         {viewMode === '3d' && hoveredText && (
           <div
-            className="pointer-events-none absolute top-28 sm:top-24 lg:top-16 left-3.5 z-10 px-3 py-1 rounded-lg border border-white/15 text-[11px] font-medium text-slate-100 shadow-lg"
+            className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 z-10 px-3 py-1 rounded-lg border border-white/15 text-[11px] font-medium text-slate-100 shadow-lg whitespace-nowrap"
             style={{ backgroundColor: 'rgba(11, 22, 44, 0.92)' }}
           >
             {hoveredText}
           </div>
         )}
 
+        {/* Collapsible Floating Atmosphere & Scene Control Panel */}
+        {viewMode === '3d' && (
+          <div className="pointer-events-none absolute top-28 left-3.5 md:top-auto md:bottom-4 md:left-1/2 md:-translate-x-1/2 z-20">
+            <EnvControlPanel
+              env={envState}
+              viewMode={viewMode}
+              onChangeEnv={patchEnvState}
+              onChangeViewMode={setViewMode}
+            />
+          </div>
+        )}
+
         {/* Bottom-Left Complaint Status Legend Card (Matches reference screenshot) */}
         {viewMode === '3d' && (
           <div
-            className="absolute bottom-4 left-3.5 z-20 rounded-2xl border border-white/15 p-3.5 shadow-2xl w-52 space-y-2.5"
+            className="hidden sm:block absolute bottom-4 left-3.5 z-20 rounded-2xl border border-white/15 p-3.5 shadow-2xl w-52 space-y-2.5"
             style={{ backgroundColor: 'rgba(11, 22, 44, 0.94)' }}
           >
             <div className="flex items-center justify-between gap-2">
@@ -846,7 +896,7 @@ export function Campus3DPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setDaylightMode((d) => !d)}
+                onClick={toggleDayNightPreset}
                 className="lg:hidden w-10 h-10 rounded-xl border border-white/15 text-white hover:bg-blue-600/80 transition-colors shadow-xl flex items-center justify-center"
                 style={{ backgroundColor: 'rgba(11, 22, 44, 0.94)' }}
                 title={daylightMode ? 'Switch to Night Scene' : 'Switch to Daylight Scene'}

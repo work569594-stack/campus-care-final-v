@@ -2,6 +2,10 @@ import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'rea
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   ChevronDown,
   ChevronUp,
@@ -20,6 +24,16 @@ import {
   type MitsLandmark,
 } from '@/src/lib/mitsCampusGeo';
 import type { BuildingCategory, MapIssueMarker } from '@/src/types/campus';
+import { createSkySystem } from './campus3d/skySystem';
+import { createSeasonSystem } from './campus3d/seasonSystem';
+import { createWeatherSystem } from './campus3d/weatherSystem';
+import { createReflectiveWaterMaterial } from './campus3d/waterShader';
+import { createLivingSceneSystem } from './campus3d/livingSceneSystem';
+import {
+  CAMPUS_3D_TUNING,
+  getLocalDecimalHours,
+  type CampusEnvironmentState,
+} from './campus3d/types';
 
 export interface CampusBuildingSelection {
   id: string;
@@ -55,6 +69,7 @@ interface Campus3DSceneProps {
   hideTopHint?: boolean;
   hideCameraDock?: boolean;
   daylightMode?: boolean;
+  environment?: CampusEnvironmentState;
   controlsApiRef?: MutableRefObject<Campus3DControlApi | null>;
   onAzimuthChange?: (degrees: number) => void;
   onHoverChange?: (text: string | null) => void;
@@ -71,8 +86,8 @@ interface CameraPreset {
   target: [number, number, number];
 }
 
-const OVERVIEW_POS: [number, number, number] = [8, 66, 72];
-const OVERVIEW_TARGET: [number, number, number] = [-4, 1, -10];
+const OVERVIEW_POS: [number, number, number] = [8, 70, 76];
+const OVERVIEW_TARGET: [number, number, number] = [-3, 1, -12];
 
 const CAMERA_PRESETS: CameraPreset[] = [
   { id: 'overview', label: 'MITS Overview', pos: OVERVIEW_POS, target: OVERVIEW_TARGET },
@@ -80,43 +95,43 @@ const CAMERA_PRESETS: CameraPreset[] = [
     id: 'main',
     label: 'Main Building',
     landmarkId: 'main-building',
-    pos: [14, 22, 34],
-    target: [2.5, 2.0, 11.5],
+    pos: [15, 24, 37],
+    target: [1.5, 2.0, 12.5],
   },
   {
     id: 'new-acad',
     label: 'New Academic',
     landmarkId: 'new-academic',
-    pos: [10, 17, 12],
-    target: [1.5, 2.2, -4.5],
+    pos: [12, 18, 16],
+    target: [1.5, 2.2, -1.5],
   },
   {
     id: 'arch',
     label: 'Architecture Wing',
     landmarkId: 'arch-lt',
-    pos: [31, 16, 11],
-    target: [19.5, 2.0, -3.5],
+    pos: [34, 18, 11],
+    target: [20.0, 2.0, -2.5],
   },
   {
     id: 'playground',
     label: 'Playground',
     landmarkId: 'playground',
-    pos: [26, 24, -8],
-    target: [12.5, 0.5, -27.5],
+    pos: [22, 26, -4],
+    target: [6.0, 0.5, -25.5],
   },
   {
     id: 'hostels',
     label: 'Hostels',
     landmarkId: 'boys-hostel',
-    pos: [14, 26, -34],
-    target: [-10, 2, -55],
+    pos: [12, 28, -34],
+    target: [-14, 2, -52],
   },
   {
     id: 'courts',
     label: 'Courts & Gates',
     landmarkId: 'courts',
-    pos: [33, 16, 45],
-    target: [12, 1, 34],
+    pos: [36, 17, 46],
+    target: [14, 1, 34],
   },
 ];
 
@@ -180,6 +195,54 @@ function createFacadeWindowTexture(
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+function createFacadeEmissiveTexture(floors: number, cols: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, 512, 256);
+
+  const floorH = 256 / floors;
+  const colW = 512 / cols;
+  for (let f = 0; f < floors; f++) {
+    const y0 = f * floorH;
+    const winY = y0 + floorH * 0.25;
+    const winH = floorH * 0.52;
+    for (let c = 0; c < cols; c++) {
+      // Deterministic occupancy pattern (~65% lit windows at night for realistic variety)
+      const litHash = ((f * 13 + c * 29 + 7) % 10);
+      if (litHash < 3) continue;
+      const winX = c * colW + colW * 0.17;
+      const winW = colW * 0.66;
+      ctx.fillStyle = litHash % 2 === 0 ? '#ffd88a' : '#ffe8b8';
+      ctx.fillRect(winX, winY, winW, winH);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+function createLampPoolTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(254, 240, 138, 0.9)');
+  grad.addColorStop(0.35, 'rgba(253, 224, 71, 0.42)');
+  grad.addColorStop(1, 'rgba(253, 224, 71, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
@@ -304,9 +367,12 @@ function createCampusGroundTexture(daylight: boolean): THREE.CanvasTexture {
 
   const wx = (x: number) => ((x + 95) / 190) * 2048;
   const wz = (z: number) => ((z + 95) / 190) * 2048;
+  // Real MITS boundary tapers slightly inward NNW on the east (Jubilee Rd) and NNE on the west
+  const eastJubileeX = (z: number) => 31.5 - ((46.5 - z) / 120.5) * 7.0;
+  const westBorderX = (z: number) => -41.5 + ((46.5 - z) / 120.5) * 4.5;
 
   // Deterministic organic satellite ground variation (turf, soil, canopy shadows)
-  for (let i = 0; i < 420; i++) {
+  for (let i = 0; i < 440; i++) {
     const px = ((i * 397) % 1980) + 34;
     const py = ((i * 571) % 1980) + 34;
     const rx = 28 + (i % 56);
@@ -328,7 +394,7 @@ function createCampusGroundTexture(daylight: boolean): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  // Surrounding urban Gwalior neighborhood ground blocks
+  // Surrounding urban Gwalior neighborhood ground blocks (kept cleanly outside trapezoidal borders)
   const drawSurroundingNeighborhood = (
     x1: number,
     z1: number,
@@ -356,40 +422,44 @@ function createCampusGroundTexture(daylight: boolean): THREE.CanvasTexture {
       ctx.fillRect(bx, bz, bw, bh);
     }
   };
-  drawSurroundingNeighborhood(-92, 48, 92, 92, 46); // South across Racecourse Rd
+  drawSurroundingNeighborhood(-92, 49, 92, 92, 46); // South across Racecourse Rd
   drawSurroundingNeighborhood(-92, -92, 92, -77, 42); // North across Indramani Nagar Marg
-  drawSurroundingNeighborhood(31, -76, 92, 44, 34); // East across Jubilee Rd
-  drawSurroundingNeighborhood(-92, -76, -54, 44, 34); // West Mela Ground / Residential
+  drawSurroundingNeighborhood(34, -76, 92, 46, 36); // East across Jubilee Rd
+  drawSurroundingNeighborhood(-92, -76, -44, 46, 36); // West Mela Ground / Residential
 
   // Dense dark-emerald northern woodland belt separating Girls Hostel & Boys Hostels
   ctx.fillStyle = daylight ? '#1F3B20' : 'rgba(6, 44, 34, 0.65)';
   ctx.beginPath();
-  ctx.roundRect(wx(-52), wz(-74), wx(26) - wx(-52), wz(-36) - wz(-74), 26);
+  ctx.roundRect(wx(-38), wz(-74), wx(24) - wx(-38), wz(-35) - wz(-74), 26);
   ctx.fill();
 
-  // Campus manicured lawn fields (Stage Ground, Statue Ground, Central Academic Quads)
+  // Campus manicured lawn fields (Stage Ground, Statue Ground, Main Bldg Front Lawn, Golden Jubilee Garden)
   ctx.fillStyle = daylight ? '#386839' : 'rgba(13, 59, 46, 0.48)';
   ctx.beginPath();
-  ctx.roundRect(wx(-9.5), wz(25.5), wx(14) - wx(-9.5), wz(43) - wz(25.5), 16);
+  ctx.roundRect(wx(-8.5), wz(27.0), wx(13.0) - wx(-8.5), wz(42.5) - wz(27.0), 14); // Stage Ground
   ctx.fill();
   ctx.beginPath();
-  ctx.roundRect(wx(-28), wz(25.5), wx(-14) - wx(-28), wz(42) - wz(25.5), 16);
+  ctx.roundRect(wx(-30.5), wz(26.5), wx(-14.0) - wx(-30.5), wz(43.0) - wz(26.5), 14); // Statue Ground
   ctx.fill();
   ctx.beginPath();
-  ctx.roundRect(wx(-29), wz(4), wx(-14) - wx(-29), wz(23) - wz(4), 16);
+  ctx.roundRect(wx(-9.5), wz(21.2), wx(12.5) - wx(-9.5), wz(26.2) - wz(21.2), 10); // Main Bldg Front Lawns
+  ctx.fill();
+  ctx.beginPath();
+  ctx.roundRect(wx(-7.0), wz(-8.4), wx(9.5) - wx(-7.0), wz(-3.2) - wz(-8.4), 10); // Golden Jubilee Garden
   ctx.fill();
 
-  // Statue Ground diagonal walkways & inner square
+  // Statue Ground subtle perimeter walkways & central monument frame
   ctx.strokeStyle = daylight ? '#C8C1B4' : '#334155';
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.moveTo(wx(-26), wz(25.5));
-  ctx.lineTo(wx(-15), wz(36.5));
-  ctx.moveTo(wx(-15), wz(25.5));
-  ctx.lineTo(wx(-26), wz(36.5));
-  ctx.stroke();
+  ctx.lineWidth = 4;
+  ctx.strokeRect(wx(-29.2), wz(27.8), wx(-15.2) - wx(-29.2), wz(41.8) - wz(27.8));
 
-  // Google-Maps-style translucent paved road ribbons & curbs
+  // East Diamond Jubilee Gate paved plaza (between Workshop/Garden & Architecture)
+  ctx.fillStyle = daylight ? '#96938C' : '#1E293B';
+  ctx.beginPath();
+  ctx.roundRect(wx(8.8), wz(-13.8), wx(27.8) - wx(8.8), wz(-7.2) - wz(-13.8), 10);
+  ctx.fill();
+
+  // Google-Maps-style paved road ribbons & curbs
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   const drawRoad = (pts: Array<[number, number]>, widthPx: number, roadColor: string) => {
@@ -408,61 +478,61 @@ function createCampusGroundTexture(daylight: boolean): THREE.CanvasTexture {
   const innerRoad = daylight ? '#7B8490' : '#141D2E';
   const laneColor = daylight ? 'rgba(248, 250, 252, 0.58)' : 'rgba(56, 189, 248, 0.34)';
 
-  // Outer edges for main arteries
-  drawRoad([[-92, 45.5], [92, 45.5]], 54, roadEdge); // Racecourse Rd
+  // Outer curbs for primary arterial & perimeter roads
+  drawRoad([[-92, 46.5], [92, 46.5]], 54, roadEdge); // Racecourse Rd
   drawRoad([[-92, -74.0], [92, -74.0]], 40, roadEdge); // Indramani Nagar Marg
-  drawRoad([[-12, 45.5], [-12, -44]], 36, roadEdge); // Main Campus Drive
-  drawRoad([[27.5, 45.5], [27.5, -74.0]], 38, roadEdge); // East Jubilee Rd
-  drawRoad([[-52, -10.5], [27.5, -10.5]], 32, roadEdge); // Cross-Campus Ave
+  drawRoad([[-12, 46.5], [-12, -36]], 34, roadEdge); // Main Campus Drive
+  drawRoad([[eastJubileeX(46.5), 46.5], [eastJubileeX(-74.0), -74.0]], 38, roadEdge); // Angled East Jubilee Rd
+  drawRoad([[westBorderX(46.5), 46.5], [westBorderX(-74.0), -74.0]], 18, roadEdge); // West Campus Perimeter Lane
 
   // 1) Racecourse Road & Mela Rd (South W-E arterial)
-  drawRoad([[-92, 45.5], [92, 45.5]], 46, mainAsphalt);
+  drawRoad([[-92, 46.5], [92, 46.5]], 46, mainAsphalt);
   // 2) Indramani Nagar Marg (Far North W-E perimeter behind Boys Hostel No. 1)
   drawRoad([[-92, -74.0], [92, -74.0]], 32, mainAsphalt);
   // 3) East Perimeter / Jubilee Road (Gate No. 2 -> Diamond Jubilee Gate -> Indramani Nagar)
-  drawRoad([[27.5, 45.5], [27.5, -74.0]], 30, mainAsphalt);
+  drawRoad([[eastJubileeX(46.5), 46.5], [eastJubileeX(-74.0), -74.0]], 30, mainAsphalt);
   // 4) Main Campus Drive (MITS Main Gate -> N along x=-12 -> Woodland loop)
-  drawRoad([[-12, 45.5], [-12, -44], [-14, -54]], 28, innerRoad);
-  // 5) Cross-Campus Avenue (West Campus -> Main Drive -> Diamond Jubilee Gate)
-  drawRoad([[-52, -10.5], [-12, -10.5], [27.5, -10.5]], 26, innerRoad);
-  // 6) Girls Hostel Rd (turns N at x=-27.5 up to z=-34, hooks E per Google Maps Photo 2)
-  drawRoad([[-27.5, -10.5], [-27.5, -34.0], [-21.0, -34.0]], 20, innerRoad);
-  // 7) Boys Hostel Northern Woodland Loop (far north of Playground & separated from Girls Hostel)
-  drawRoad([[-14, -54], [-18, -64], [-4, -70], [8, -64], [5, -50], [-12, -44]], 18, innerRoad);
-  drawRoad([[-4, -70], [-4, -74.0]], 18, innerRoad);
-  // 8) Main Building South Drive + East Academic Spine (separating Main Bldg & Library/Canteen/Arch)
-  drawRoad([[-12, 23.5], [27.5, 23.5]], 20, innerRoad);
-  drawRoad([[15.2, 23.5], [15.2, -10.5]], 18, innerRoad);
-  drawRoad([[2.5, 23.5], [2.5, 19.8]], 20, innerRoad);
-  // 9) U-loop Stage Ground drive & South-East Courts drive
-  drawRoad([[-3, 45.5], [-3, 38.0], [7, 38.0], [7, 45.5]], 15, innerRoad);
-  drawRoad([[-12, 39.5], [27.5, 39.5]], 15, innerRoad);
-  // 10) West Campus Service Loop (MBA / Water Tank / Girls Hostel access)
-  drawRoad([[-33, 23.5], [-12, 23.5]], 15, innerRoad);
-  drawRoad([[-34, 5.5], [-12, 5.5]], 15, innerRoad);
-  drawRoad([[-34, 5.5], [-34, -10.5]], 15, innerRoad);
+  drawRoad([[-12, 46.5], [-12, -38], [-15, -52]], 26, innerRoad);
+  // 5) West Campus Cross-Avenue (West border -> Main Drive north of Dispensary/south of Workshop)
+  drawRoad([[westBorderX(-14.8), -14.8], [-12, -14.8]], 22, innerRoad);
+  // 6) Girls Hostel Rd spur (turns N at x=-23.5 up to z=-34, hooks E toward Playground NW)
+  drawRoad([[-23.5, -14.8], [-23.5, -34.0], [-18.5, -34.0]], 18, innerRoad);
+  // 7) Diamond Jubilee Gate Entrance Avenue (East plaza straight out to East Jubilee Rd)
+  drawRoad([[9.5, -7.8], [eastJubileeX(-7.2), -7.2]], 22, innerRoad);
+  // 8) Boys Hostel Northern Woodland Loop (far north of Playground & separated from Girls Hostel)
+  drawRoad([[-15, -52], [-18, -64], [-6, -70], [8, -64], [5, -48], [-12, -38]], 17, innerRoad);
+  drawRoad([[-6, -70], [-6, -74.0]], 17, innerRoad);
+  // 9) Main Building South Drive + East Academic Spine (separating Main Bldg & Library/Mandir/Courts)
+  drawRoad([[-12, 23.8], [15.5, 23.8], [eastJubileeX(23.8), 23.8]], 19, innerRoad);
+  drawRoad([[14.6, 26.8], [14.6, -7.8]], 16, innerRoad);
+  drawRoad([[2.6, 23.8], [2.6, 20.6]], 18, innerRoad);
+  // 10) Stage Ground perimeter path & South-East Gate No. 2 drive
+  drawRoad([[14.6, 26.8], [14.6, 42.2], [eastJubileeX(42.2), 42.2]], 15, innerRoad);
+  drawRoad([[eastJubileeX(42.2), 42.2], [eastJubileeX(46.5), 46.5]], 16, innerRoad);
+  // 11) West Campus Service Roads (North of Statue Ground & North of MBA/NCC Block)
+  drawRoad([[westBorderX(25.2), 25.2], [-12, 25.2]], 16, innerRoad);
+  drawRoad([[westBorderX(12.2), 12.2], [-12, 12.2]], 14, innerRoad);
 
-  // Main Building Entrance Roundabout (front of Startup Cell / Civil Dept portico)
+  // Main Building Dual-Island Entrance Plaza (exact match to Main_GF.pdf front roundabout)
   ctx.fillStyle = daylight ? '#A8B1BC' : '#1E293B';
   ctx.beginPath();
-  ctx.arc(wx(2.5), wz(23.5), 24, 0, Math.PI * 2);
+  ctx.roundRect(wx(-2.2), wz(20.8), wx(7.4) - wx(-2.2), wz(24.8) - wz(20.8), 16);
   ctx.fill();
   ctx.fillStyle = daylight ? '#7B8490' : '#141D2E';
   ctx.beginPath();
-  ctx.arc(wx(2.5), wz(23.5), 20, 0, Math.PI * 2);
+  ctx.roundRect(wx(-1.8), wz(21.1), wx(7.0) - wx(-1.8), wz(24.5) - wz(21.1), 13);
   ctx.fill();
   ctx.fillStyle = daylight ? '#386839' : '#0D3B2E';
-  ctx.beginPath();
-  ctx.arc(wx(2.5), wz(23.5), 10, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.fillRect(wx(-0.8), wz(22.1), wx(1.8) - wx(-0.8), wz(23.6) - wz(22.1));
+  ctx.fillRect(wx(3.4), wz(22.1), wx(6.0) - wx(3.4), wz(23.6) - wz(22.1));
 
   // Subtle dashed centerlines on major roads
   ctx.setLineDash([14, 14]);
-  drawRoad([[-92, 45.5], [92, 45.5]], 2.5, laneColor);
+  drawRoad([[-92, 46.5], [92, 46.5]], 2.5, laneColor);
   drawRoad([[-92, -74.0], [92, -74.0]], 2, laneColor);
-  drawRoad([[-12, 45.5], [-12, -10.5]], 2, laneColor);
-  drawRoad([[-52, -10.5], [27.5, -10.5]], 2, laneColor);
-  drawRoad([[27.5, 45.5], [27.5, -74.0]], 2, laneColor);
+  drawRoad([[-12, 46.5], [-12, -14.8]], 2, laneColor);
+  drawRoad([[westBorderX(-14.8), -14.8], [-12, -14.8]], 2, laneColor);
+  drawRoad([[eastJubileeX(46.5), 46.5], [eastJubileeX(-74.0), -74.0]], 2, laneColor);
   ctx.setLineDash([]);
 
   // Parking Bays
@@ -473,19 +543,19 @@ function createCampusGroundTexture(daylight: boolean): THREE.CanvasTexture {
     ctx.fillRect(wx(px), wz(pz), wx(px + pw) - wx(px), wz(pz + pd) - wz(pz));
     ctx.strokeRect(wx(px), wz(pz), wx(px + pw) - wx(px), wz(pz + pd) - wz(pz));
   };
-  drawParking(-9, 40.5, 9.0, 3.6);
-  drawParking(-27, 24.5, 8.5, 4.0);
-  drawParking(20, 24.5, 5.5, 4.0);
+  drawParking(-9, 42.6, 8.5, 2.8);
+  drawParking(-27, 25.8, 8.5, 3.2);
+  drawParking(20, 24.8, 5.5, 3.6);
 
   // Clean Google Maps-style street labels
   ctx.fillStyle = daylight ? 'rgba(255, 255, 255, 0.86)' : 'rgba(203, 213, 225, 0.65)';
   ctx.font = '700 19px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('RACECOURSE RD', wx(-5), wz(46.2));
-  ctx.fillText('MELA RD', wx(-44), wz(46.2));
+  ctx.fillText('RACECOURSE RD', wx(-5), wz(47.2));
+  ctx.fillText('MELA RD', wx(-44), wz(47.2));
   ctx.fillText('INDRAMANI NAGAR MARG', wx(-18), wz(-73.3));
-  ctx.fillText('JUBILEE RD', wx(28.5), wz(-2));
+  ctx.fillText('EAST JUBILEE RD', wx(eastJubileeX(-2) + 1.4), wz(-2));
   ctx.font = '700 16px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('GIRLS HOSTEL RD', wx(-26.3), wz(-22));
+  ctx.fillText('GIRLS HOSTEL RD', wx(-22.8), wz(-22));
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -563,6 +633,7 @@ export function Campus3DScene({
   hideTopHint = false,
   hideCameraDock = false,
   daylightMode: controlledDaylight,
+  environment: controlledEnvironment,
   controlsApiRef,
   onAzimuthChange,
   onHoverChange,
@@ -606,7 +677,7 @@ export function Campus3DScene({
 
   const updateDynamicOverlaysRef = useRef<(() => void) | null>(null);
   const rebuildIssueMarkersRef = useRef<(() => void) | null>(null);
-  const applyLightingRef = useRef<((day: boolean) => void) | null>(null);
+  const syncEnvRef = useRef<((nextEnv: CampusEnvironmentState) => void) | null>(null);
 
   const [activePreset, setActivePreset] = useState('overview');
   const [dockCollapsed, setDockCollapsed] = useState(false);
@@ -615,6 +686,22 @@ export function Campus3DScene({
   const daylightMode = controlledDaylight ?? internalDaylight;
   const [autoRotate, setAutoRotate] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
+  const [sceneReady, setSceneReady] = useState(false);
+
+  const effectiveEnvironment: CampusEnvironmentState = useMemo(
+    () =>
+      controlledEnvironment ?? {
+        timeHours: daylightMode ? 12.5 : 22.0,
+        liveTime: false,
+        weather: 'clear',
+        season: 'auto',
+        livingScene: !compact,
+        lockAngle: false,
+      },
+    [controlledEnvironment, daylightMode, compact],
+  );
+  const envStateRef = useRef<CampusEnvironmentState>(effectiveEnvironment);
+  envStateRef.current = effectiveEnvironment;
 
   const landmarkOpenStats = useMemo(() => {
     const map = new Map<string, { open: number; urgent: number }>();
@@ -684,8 +771,8 @@ export function Campus3DScene({
   }, [autoRotate]);
 
   useEffect(() => {
-    applyLightingRef.current?.(daylightMode);
-  }, [daylightMode]);
+    syncEnvRef.current?.(effectiveEnvironment);
+  }, [effectiveEnvironment]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -723,22 +810,24 @@ export function Campus3DScene({
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.toneMappingExposure = 1.04;
+    const initialDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
+    renderer.setPixelRatio(initialDpr);
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(daylightMode ? 0x87b5d8 : 0x05070d);
-    scene.fog = new THREE.FogExp2(daylightMode ? 0x87b5d8 : 0x05070d, daylightMode ? 0.0028 : 0.0055);
+    scene.background = new THREE.Color(0x9bc4dd);
+    scene.fog = new THREE.FogExp2(0xbad5e6, 0.0024);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
+    scene.environmentIntensity = 0.55;
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.5, 400);
+    const camera = new THREE.PerspectiveCamera(40, width / height, 0.5, 420);
     camera.position.set(...OVERVIEW_POS);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -747,20 +836,39 @@ export function Campus3DScene({
     controls.maxPolarAngle = Math.PI / 2 - 0.08;
     controls.minDistance = 12;
     controls.maxDistance = 160;
+    controls.screenSpacePanning = false;
+    controls.touches = {
+      ONE: THREE.TOUCH.PAN,
+      TWO: THREE.TOUCH.DOLLY_ROTATE,
+    };
+    controls.enableRotate = !envStateRef.current.lockAngle;
     controls.target.set(...OVERVIEW_TARGET);
 
-    // Lighting (Natural Sunlit Architectural Daylight + Twilight toggle)
-    const hemi = new THREE.HemisphereLight(
-      daylightMode ? 0xe0f2fe : 0x7dd3fc,
-      daylightMode ? 0x355e3b : 0x0f172a,
-      daylightMode ? 1.25 : 0.85,
-    );
+    // Optional Post-Processing Composer (UnrealBloomPass gated cleanly for night & GPU perf)
+    let composer: EffectComposer | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    let outputPass: OutputPass | null = null;
+    if (!isSoftwareGl) {
+      composer = new EffectComposer(renderer);
+      composer.setPixelRatio(initialDpr);
+      composer.setSize(width, height);
+      composer.addPass(new RenderPass(scene, camera));
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.floor(width * 0.5), Math.floor(height * 0.5)),
+        0.38,
+        0.45,
+        0.82,
+      );
+      composer.addPass(bloomPass);
+      outputPass = new OutputPass();
+      composer.addPass(outputPass);
+    }
+
+    // Lighting (Driven dynamically every frame by skySystem solar/lunar snapshot)
+    const hemi = new THREE.HemisphereLight(0xdff1ff, 0x3f6142, 1.18);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(
-      daylightMode ? 0xfff8e7 : 0xfff1d6,
-      daylightMode ? 2.25 : 1.75,
-    );
+    const keyLight = new THREE.DirectionalLight(0xfff5e4, 2.2);
     keyLight.position.set(42, 68, 36);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.set(1024, 1024);
@@ -769,114 +877,137 @@ export function Campus3DScene({
     keyLight.shadow.camera.top = 85;
     keyLight.shadow.camera.bottom = -85;
     keyLight.shadow.camera.near = 8;
-    keyLight.shadow.camera.far = 175;
+    keyLight.shadow.camera.far = 185;
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.02;
     scene.add(keyLight);
 
-    const fillLight = new THREE.DirectionalLight(
-      daylightMode ? 0xbae6fd : 0x8b5cf6,
-      daylightMode ? 0.52 : 0.55,
-    );
+    const fillLight = new THREE.DirectionalLight(0xb6dcf6, 0.5);
     fillLight.position.set(-44, 24, -36);
     scene.add(fillLight);
 
-    // Procedural architectural window textures
-    const heritageTex = createFacadeWindowTexture('#DDD4C0', '#C4B79E', '#334155', 2, 10);
+    // Modular Sky Dome + Starfield + Solar/Lunar Math
+    const skySystem = createSkySystem(envStateRef.current.timeHours);
+    scene.add(skySystem.group);
+
+    // Procedural architectural window textures + warm night emissive window masks
+    const heritageTex = createFacadeWindowTexture('#E6DEC8', '#CEC2AA', '#334155', 2, 10);
     heritageTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-    const modernTex = createFacadeWindowTexture('#E2DFD5', '#CBD5E1', '#1E3A5F', 3, 10);
+    const modernTex = createFacadeWindowTexture('#EAE6DB', '#D1D7DF', '#1E3A5F', 3, 10);
     modernTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-    const hostelTex = createFacadeWindowTexture('#E7D5C7', '#CBB6A6', '#2B3E52', 3, 12);
+    const hostelTex = createFacadeWindowTexture('#E9D8CA', '#CEB9A8', '#2B3E52', 3, 12);
     hostelTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
 
-    // Shared materials (auto-adapt nicely on daylight/night toggle)
-    let groundTex = createCampusGroundTexture(daylightMode);
+    const heritageEmissiveTex = createFacadeEmissiveTexture(2, 10);
+    const modernEmissiveTex = createFacadeEmissiveTexture(3, 10);
+    const hostelEmissiveTex = createFacadeEmissiveTexture(3, 12);
+
+    // Shared materials (Cohesive IITK-3D stylized palette + dynamic weather/season/night modulation)
+    const groundTex = createCampusGroundTexture(true);
     groundTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
     const groundMat = new THREE.MeshStandardMaterial({
       map: groundTex,
+      color: 0xf6f1e4,
       roughness: 0.92,
       metalness: 0.04,
     });
     const heritageWallMat = new THREE.MeshStandardMaterial({
       map: heritageTex,
-      color: daylightMode ? 0xffffff : 0x475569,
-      roughness: 0.72,
-      metalness: 0.08,
+      emissiveMap: heritageEmissiveTex,
+      emissive: new THREE.Color('#ffd382'),
+      emissiveIntensity: 0,
+      color: 0xffffff,
+      roughness: 0.74,
+      metalness: 0.06,
     });
     const wallMat = new THREE.MeshStandardMaterial({
       map: modernTex,
-      color: daylightMode ? 0xffffff : 0x475569,
-      roughness: 0.68,
-      metalness: 0.1,
+      emissiveMap: modernEmissiveTex,
+      emissive: new THREE.Color('#ffd994'),
+      emissiveIntensity: 0,
+      color: 0xffffff,
+      roughness: 0.7,
+      metalness: 0.08,
     });
     const hostelWallMat = new THREE.MeshStandardMaterial({
       map: hostelTex,
-      color: daylightMode ? 0xffffff : 0x475569,
-      roughness: 0.74,
-      metalness: 0.08,
+      emissiveMap: hostelEmissiveTex,
+      emissive: new THREE.Color('#ffcf78'),
+      emissiveIntensity: 0,
+      color: 0xffffff,
+      roughness: 0.75,
+      metalness: 0.06,
     });
     const heritageRedMat = new THREE.MeshStandardMaterial({
-      color: 0xa43f35,
-      roughness: 0.65,
-      metalness: 0.08,
+      color: 0xa8483c,
+      roughness: 0.68,
+      metalness: 0.06,
     });
     const porticoStoneMat = new THREE.MeshStandardMaterial({
-      color: daylightMode ? 0xd6cfc2 : 0x475569,
-      roughness: 0.65,
-      metalness: 0.12,
+      color: 0xddd6c9,
+      roughness: 0.68,
+      metalness: 0.08,
     });
     const plinthMat = new THREE.MeshStandardMaterial({
-      color: daylightMode ? 0x94a3b8 : 0x0f172a,
+      color: 0x9aa4b2,
       roughness: 0.85,
-      metalness: 0.1,
+      metalness: 0.08,
     });
     const roofSlabMat = new THREE.MeshStandardMaterial({
-      color: daylightMode ? 0xcfd6de : 0x64748b,
-      roughness: 0.6,
-      metalness: 0.18,
+      color: 0xd6dce3,
+      roughness: 0.62,
+      metalness: 0.14,
     });
     const roofTrimMat = new THREE.MeshStandardMaterial({
-      color: daylightMode ? 0x64748b : 0x475569,
-      roughness: 0.42,
-      metalness: 0.5,
+      color: 0x5c6b7a,
+      roughness: 0.45,
+      metalness: 0.45,
     });
     const glassMat = new THREE.MeshPhysicalMaterial({
       color: 0x1d4ed8,
-      roughness: 0.12,
+      emissive: new THREE.Color('#60a5fa'),
+      emissiveIntensity: 0.08,
+      roughness: 0.14,
       metalness: 0.12,
-      transmission: isSoftwareGl ? 0 : 0.35,
+      transmission: isSoftwareGl ? 0 : 0.3,
       transparent: true,
       opacity: isSoftwareGl ? 0.65 : 0.84,
       ior: 1.5,
       clearcoat: 1.0,
     });
     const solarMat = new THREE.MeshStandardMaterial({
-      color: 0x0f3b5f,
-      roughness: 0.22,
-      metalness: 0.82,
+      color: 0x123e61,
+      roughness: 0.24,
+      metalness: 0.8,
     });
     const accentBlueMat = new THREE.MeshStandardMaterial({
-      color: 0x2563eb,
-      emissive: 0x1d4ed8,
-      emissiveIntensity: daylightMode ? 0.15 : 0.55,
-      roughness: 0.3,
-      metalness: 0.55,
+      color: 0x0f6b5c,
+      emissive: new THREE.Color('#0f6b5c'),
+      emissiveIntensity: 0.22,
+      roughness: 0.34,
+      metalness: 0.45,
     });
     const waterTankMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      roughness: 0.45,
-      metalness: 0.3,
+      color: 0xe6ebf0,
+      roughness: 0.48,
+      metalness: 0.24,
     });
     const templeStoneMat = new THREE.MeshStandardMaterial({
-      color: 0xc26a28,
-      roughness: 0.68,
-      metalness: 0.12,
+      color: 0xc46f2d,
+      roughness: 0.7,
+      metalness: 0.1,
     });
     const lawnMat = new THREE.MeshStandardMaterial({
-      color: daylightMode ? 0x3b7a44 : 0x0d3b2e,
+      color: 0x457c49,
       roughness: 0.9,
       metalness: 0.02,
     });
+    const stylizedEdgeMat = new THREE.LineBasicMaterial({
+      color: 0x1e293b,
+      transparent: true,
+      opacity: 0.14,
+    });
+    const extraEdgeGeos: THREE.BufferGeometry[] = [];
 
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(190, 190), groundMat);
     ground.rotation.x = -Math.PI / 2;
@@ -890,148 +1021,235 @@ export function Campus3DScene({
       group.position.set(lm.pos[0], 0, lm.pos[1]);
       if (lm.rotationY) group.rotation.y = lm.rotationY;
       group.userData = { kind: 'landmark', landmark: lm };
+      const toAddEdges: THREE.Mesh[] = [];
       group.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
-          child.castShadow = true;
-          child.receiveShadow = true;
-          child.userData = { kind: 'landmark', landmark: lm };
-          clickableMeshes.push(child);
+          const mesh = child as THREE.Mesh;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          mesh.userData = { kind: 'landmark', landmark: lm };
+          clickableMeshes.push(mesh);
+          if (mesh.geometry instanceof THREE.BoxGeometry) {
+            const p = mesh.geometry.parameters;
+            if (p.width >= 1.4 && p.height >= 1.2 && p.depth >= 1.4) {
+              toAddEdges.push(mesh);
+            }
+          }
         }
+      });
+      // Subtle stylized architectural edge outlines (IITK-3D aesthetic)
+      toAddEdges.forEach((mesh) => {
+        const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 25);
+        extraEdgeGeos.push(edgesGeo);
+        const lines = new THREE.LineSegments(edgesGeo, stylizedEdgeMat);
+        mesh.add(lines);
       });
       scene.add(group);
     };
 
     // -------------------------------------------------------------------------
-    // 1. MAIN BUILDING (Straight Orthogonal Heritage Dual-Courtyard Complex)
+    // 1. MAIN BUILDING (CAD-Accurate 4-Court Heritage Core + NW Spur + East Wing & Startup Cell)
     // -------------------------------------------------------------------------
     {
       const lm = LANDMARK_BY_ID.get('main-building')!;
       const g = new THREE.Group();
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(22.6, 0.5, 14.2), plinthMat);
-      plinth.position.y = 0.25;
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(23.6, 0.48, 13.4), plinthMat);
+      plinth.position.set(0.5, 0.24, 0.4);
 
-      // West Square Courtyard Wing (Civil / Startup Cell side)
-      const wSouth = new THREE.Mesh(new THREE.BoxGeometry(10.6, 3.8, 2.5), heritageWallMat);
-      wSouth.position.set(-5.3, 2.4, 5.1);
-      const wNorth = new THREE.Mesh(new THREE.BoxGeometry(10.6, 3.8, 2.5), heritageWallMat);
-      wNorth.position.set(-5.3, 2.4, -4.6);
-      const wWest = new THREE.Mesh(new THREE.BoxGeometry(2.5, 3.8, 12.2), heritageWallMat);
-      wWest.position.set(-9.5, 2.4, 0.25);
+      // Core 2x2 Heritage Grid (OPEN COURT 1–4): West wing, Mid spine, Foyer spine, S/Mid/N wings
+      const coreWest = new THREE.Mesh(new THREE.BoxGeometry(1.9, 3.8, 11.0), heritageWallMat);
+      coreWest.position.set(-9.4, 2.38, 0.4);
+      const coreMidNS = new THREE.Mesh(new THREE.BoxGeometry(1.7, 3.8, 10.8), heritageWallMat);
+      coreMidNS.position.set(-3.4, 2.38, 0.4);
+      const coreFoyerNS = new THREE.Mesh(new THREE.BoxGeometry(2.1, 4.3, 11.2), heritageWallMat);
+      coreFoyerNS.position.set(2.4, 2.62, 0.4);
 
-      // Central Heritage Spine & Portico
-      const centerSpine = new THREE.Mesh(new THREE.BoxGeometry(2.6, 4.4, 12.4), heritageWallMat);
-      centerSpine.position.set(0.0, 2.7, 0.25);
+      const coreSouth = new THREE.Mesh(new THREE.BoxGeometry(13.8, 3.8, 2.1), heritageWallMat);
+      coreSouth.position.set(-3.4, 2.38, 4.85);
+      const coreCenterEW = new THREE.Mesh(new THREE.BoxGeometry(12.8, 3.8, 1.7), heritageWallMat);
+      coreCenterEW.position.set(-3.4, 2.38, 0.4);
+      const coreNorth = new THREE.Mesh(new THREE.BoxGeometry(13.8, 3.8, 2.1), heritageWallMat);
+      coreNorth.position.set(-3.4, 2.38, -4.05);
 
-      // East Courtyard Wing (aligned straight with West wing & East Spine road)
-      const eSouth = new THREE.Mesh(new THREE.BoxGeometry(10.6, 3.8, 2.5), heritageWallMat);
-      eSouth.position.set(5.3, 2.4, 5.1);
-      const eNorth = new THREE.Mesh(new THREE.BoxGeometry(10.6, 3.8, 2.5), heritageWallMat);
-      eNorth.position.set(5.3, 2.4, -4.6);
-      const eEast = new THREE.Mesh(new THREE.BoxGeometry(2.5, 3.8, 12.2), heritageWallMat);
-      eEast.position.set(9.5, 2.4, 0.25);
+      // Protruding North-West Lab / Terrace Spur (CAD top-left wing)
+      const nwSpur = new THREE.Mesh(new THREE.BoxGeometry(2.1, 3.2, 4.6), heritageWallMat);
+      nwSpur.position.set(-9.3, 2.08, -7.2);
+      const nwSpurRoof = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.22, 4.8), roofSlabMat);
+      nwSpurRoof.position.set(-9.3, 3.78, -7.2);
 
-      // Green inner lawns inside the two courtyards
-      const lawnW = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.14, 6.6), lawnMat);
-      lawnW.position.set(-4.8, 0.56, 0.25);
-      const lawnE = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.14, 6.6), lawnMat);
-      lawnE.position.set(4.8, 0.56, 0.25);
+      // East Wing (OPEN COURT 5 & 6) + South-East Startup Cell projection
+      const eastNorth = new THREE.Mesh(new THREE.BoxGeometry(9.6, 3.6, 1.8), heritageWallMat);
+      eastNorth.position.set(7.2, 2.28, -4.05);
+      const eastSouth = new THREE.Mesh(new THREE.BoxGeometry(9.6, 3.6, 1.8), heritageWallMat);
+      eastSouth.position.set(7.2, 2.28, 4.85);
+      const eastMidNS = new THREE.Mesh(new THREE.BoxGeometry(1.6, 3.6, 10.6), heritageWallMat);
+      eastMidNS.position.set(6.8, 2.28, 0.4);
+      const eastOuterNS = new THREE.Mesh(new THREE.BoxGeometry(1.7, 3.6, 10.6), heritageWallMat);
+      eastOuterNS.position.set(11.1, 2.28, 0.4);
+      const startupCell = new THREE.Mesh(new THREE.BoxGeometry(3.6, 3.4, 2.7), heritageWallMat);
+      startupCell.position.set(4.9, 2.18, 6.9);
+      const startupRoof = new THREE.Mesh(new THREE.BoxGeometry(3.85, 0.24, 2.95), roofSlabMat);
+      startupRoof.position.set(4.9, 3.98, 6.9);
 
-      // Flat cornice roof parapets
-      const roofW = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.25, 2.7), roofSlabMat);
-      roofW.position.set(-5.3, 4.4, 5.1);
-      const roofE = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.25, 2.7), roofSlabMat);
-      roofE.position.set(5.3, 4.4, 5.1);
-      const roofN = new THREE.Mesh(new THREE.BoxGeometry(21.6, 0.25, 2.7), roofSlabMat);
-      roofN.position.set(0, 4.4, -4.6);
+      // 6 Green Inner Open Courts (Open Courts 1–6)
+      for (const [cx, cz, cw, cd] of [
+        [-6.4, -1.8, 3.8, 2.7],
+        [-0.5, -1.8, 3.8, 2.7],
+        [-6.4, 2.6, 3.8, 2.7],
+        [-0.5, 2.6, 3.8, 2.7],
+        [4.6, 0.4, 2.4, 6.8],
+        [8.95, 0.4, 2.4, 6.8],
+      ] as Array<[number, number, number, number]>) {
+        const courtLawn = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.14, cd), lawnMat);
+        courtLawn.position.set(cx, 0.54, cz);
+        g.add(courtLawn);
+      }
 
-      // Front Ceremonial Entrance Portico + Columns + Heritage Central Dome
-      const entrancePortal = new THREE.Mesh(new THREE.BoxGeometry(4.0, 4.4, 2.7), heritageRedMat);
-      entrancePortal.position.set(0.0, 2.7, 5.1);
-      const entranceGlass = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.8, 2.78), glassMat);
-      entranceGlass.position.set(0.0, 2.1, 5.1);
-      const porticoSlab = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.35, 2.8), roofSlabMat);
-      porticoSlab.position.set(0.0, 2.95, 7.0);
-      const domeDrum = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.2, 1.1, 20), porticoStoneMat);
-      domeDrum.position.set(0.0, 5.4, 0.25);
+      // Cornice Roof Parapets
+      const roofS = new THREE.Mesh(new THREE.BoxGeometry(22.6, 0.24, 2.2), roofSlabMat);
+      roofS.position.set(0.9, 4.38, 4.85);
+      const roofN = new THREE.Mesh(new THREE.BoxGeometry(22.6, 0.24, 2.2), roofSlabMat);
+      roofN.position.set(0.9, 4.38, -4.05);
+      const roofMid = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.22, 1.9), roofSlabMat);
+      roofMid.position.set(-3.4, 4.38, 0.4);
+
+      // Front Ceremonial Entrance Foyer & Portico (centered at Foyer Spine x=+2.4, South +6.3)
+      const entrancePortal = new THREE.Mesh(new THREE.BoxGeometry(3.6, 4.4, 2.4), heritageRedMat);
+      entrancePortal.position.set(1.2, 2.68, 4.85);
+      const entranceGlass = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.8, 2.48), glassMat);
+      entranceGlass.position.set(1.2, 2.08, 4.85);
+      const porticoSlab = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.34, 2.6), roofSlabMat);
+      porticoSlab.position.set(1.2, 2.95, 6.7);
+      const domeDrum = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 2.05, 1.05, 20), porticoStoneMat);
+      domeDrum.position.set(2.4, 5.28, 0.4);
       const domeCap = new THREE.Mesh(
-        new THREE.SphereGeometry(1.8, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2),
+        new THREE.SphereGeometry(1.68, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2),
         roofSlabMat,
       );
-      domeCap.position.set(0.0, 5.95, 0.25);
+      domeCap.position.set(2.4, 5.8, 0.4);
 
       g.add(
         plinth,
-        wSouth,
-        wNorth,
-        wWest,
-        centerSpine,
-        eSouth,
-        eNorth,
-        eEast,
-        lawnW,
-        lawnE,
-        roofW,
-        roofE,
+        coreWest,
+        coreMidNS,
+        coreFoyerNS,
+        coreSouth,
+        coreCenterEW,
+        coreNorth,
+        nwSpur,
+        nwSpurRoof,
+        eastNorth,
+        eastSouth,
+        eastMidNS,
+        eastOuterNS,
+        startupCell,
+        startupRoof,
+        roofS,
         roofN,
+        roofMid,
         entrancePortal,
         entranceGlass,
         porticoSlab,
         domeDrum,
         domeCap,
       );
-      for (const px of [-1.7, -0.55, 0.55, 1.7]) {
+      for (const px of [-0.4, 0.65, 1.75, 2.8]) {
         const col = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 2.4, 10), porticoStoneMat);
-        col.position.set(px, 1.6, 8.0);
+        col.position.set(px, 1.6, 7.7);
         g.add(col);
       }
-      // Rooftop solar panel arrays clearly visible on north & west wings in satellite photo
-      for (const sx of [-5.5, 5.5]) {
-        const solar = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.12, 1.5), solarMat);
-        solar.position.set(sx, 4.6, -4.6);
-        solar.rotation.x = 0.22;
-        g.add(solar);
+
+      // Rooftop Solar Panel Arrays matching satellite views (SW Electrical, SE Civil, North Spine & West Wing)
+      for (const sx of [-6.4, -2.0, 7.2]) {
+        const solarN = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.12, 1.35), solarMat);
+        solarN.position.set(sx, 4.58, -4.05);
+        solarN.rotation.x = 0.22;
+        g.add(solarN);
       }
-      const solarWest = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.12, 7.6), solarMat);
-      solarWest.position.set(-9.5, 4.45, 0.25);
+      for (const sx of [-6.8, -2.2]) {
+        const solarS = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.12, 1.35), solarMat);
+        solarS.position.set(sx, 4.58, 4.85);
+        solarS.rotation.x = 0.22;
+        g.add(solarS);
+      }
+      const solarStartup = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.12, 1.5), solarMat);
+      solarStartup.position.set(4.9, 4.18, 6.9);
+      solarStartup.rotation.x = 0.22;
+      const solarWest = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.12, 7.4), solarMat);
+      solarWest.position.set(-9.4, 4.38, 0.4);
       solarWest.rotation.z = -0.18;
-      g.add(solarWest);
+      g.add(solarStartup, solarWest);
       registerLandmark(g, lm);
     }
 
     // -------------------------------------------------------------------------
-    // 2. GOLDEN JUBILEE GARDEN MITS (Directly in front / South of New Academic Block)
+    // 2. GOLDEN JUBILEE GARDEN MITS (Animated Reflective Water Fountain Basin)
     // -------------------------------------------------------------------------
+    const waterShader = createReflectiveWaterMaterial();
     {
       const garden = new THREE.Group();
-      garden.position.set(2.0, 0, 0.5);
-      const gardenTurf = new THREE.Mesh(new THREE.BoxGeometry(18.0, 0.14, 4.8), lawnMat);
+      garden.position.set(1.5, 0, -5.8);
+      const gardenTurf = new THREE.Mesh(new THREE.BoxGeometry(14.4, 0.14, 4.0), lawnMat);
       gardenTurf.position.y = 0.07;
       gardenTurf.receiveShadow = true;
-      const plaza = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.6, 0.22, 20), porticoStoneMat);
-      plaza.position.y = 0.14;
-      const fountain = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 0.45, 16), accentBlueMat);
-      fountain.position.y = 0.35;
-      garden.add(gardenTurf, plaza, fountain);
+      const walkwayEW = new THREE.Mesh(new THREE.BoxGeometry(14.0, 0.16, 0.65), porticoStoneMat);
+      walkwayEW.position.y = 0.08;
+      const walkwayNS = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.16, 3.8), porticoStoneMat);
+      walkwayNS.position.y = 0.08;
+      const basinRim = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.75, 0.24, 24), porticoStoneMat);
+      basinRim.position.y = 0.14;
+      const fountainPool = new THREE.Mesh(new THREE.CircleGeometry(1.42, 28), waterShader.material);
+      fountainPool.rotation.x = -Math.PI / 2;
+      fountainPool.position.y = 0.27;
+      const fountainSpire = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 0.45, 14), porticoStoneMat);
+      fountainSpire.position.y = 0.4;
+
+      // Decorative shallow reflecting water channel along Main Bldg front plaza
+      const frontBasinRim = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.16, 1.35), porticoStoneMat);
+      frontBasinRim.position.set(0, 0.08, 25.0);
+      const frontPool = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 1.05), waterShader.material);
+      frontPool.rotation.x = -Math.PI / 2;
+      frontPool.position.set(0, 0.17, 25.0);
+
+      garden.add(
+        gardenTurf,
+        walkwayEW,
+        walkwayNS,
+        basinRim,
+        fountainPool,
+        fountainSpire,
+        frontBasinRim,
+        frontPool,
+      );
       scene.add(garden);
     }
 
     // -------------------------------------------------------------------------
-    // 3. WORKSHOP BLOCK (Sawtooth Bays BEHIND / North of New Academic Block)
+    // 3. WORKSHOP BLOCK (Stepped CAD Layout North of Golden Jubilee Garden on Playground South Edge)
     // -------------------------------------------------------------------------
     {
       const lm = LANDMARK_BY_ID.get('workshop')!;
       const g = new THREE.Group();
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.4, 4.6), plinthMat);
-      plinth.position.y = 0.2;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(10.0, 2.3, 3.8), wallMat);
-      body.position.y = 1.55;
-      g.add(plinth, body);
-      for (let i = -2; i <= 2; i += 1) {
-        const bay = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, 3.6, 3), roofTrimMat);
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(14.6, 0.38, 3.8), plinthMat);
+      plinth.position.set(0, 0.19, 0);
+      const mainBody = new THREE.Mesh(new THREE.BoxGeometry(14.0, 2.25, 3.2), wallMat);
+      mainBody.position.set(0, 1.5, 0);
+      // North projecting Smithy & Dumping Store bay (CAD top edge)
+      const northBayPlinth = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.38, 2.2), plinthMat);
+      northBayPlinth.position.set(2.4, 0.19, -2.5);
+      const northBayBody = new THREE.Mesh(new THREE.BoxGeometry(5.8, 2.15, 1.9), wallMat);
+      northBayBody.position.set(2.4, 1.45, -2.5);
+      const northBayRoof = new THREE.Mesh(new THREE.BoxGeometry(6.1, 0.36, 2.1), heritageRedMat);
+      northBayRoof.position.set(2.4, 2.7, -2.5);
+      g.add(plinth, mainBody, northBayPlinth, northBayBody, northBayRoof);
+
+      // Characteristic dark maroon-charcoal pitched shed bays matching satellite Photo 5
+      for (let i = -3; i <= 3; i += 1) {
+        const bay = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.84, 3.25, 3), roofTrimMat);
         bay.rotation.x = Math.PI / 2;
-        bay.position.set(i * 1.9, 3.05, 0);
-        const sky = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.22, 3.4), glassMat);
-        sky.position.set(i * 1.9 + 0.22, 3.42, 0);
+        bay.position.set(i * 1.9, 2.95, 0);
+        const sky = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.2, 3.05), glassMat);
+        sky.position.set(i * 1.9 + 0.22, 3.3, 0);
         sky.rotation.z = -0.35;
         g.add(bay, sky);
       }
@@ -1039,163 +1257,239 @@ export function Campus3DScene({
     }
 
     // -------------------------------------------------------------------------
-    // 3. NEW ACADEMIC BLOCK (AI Building — Straight North of Golden Jubilee Garden)
+    // 4. NEW ACADEMIC BLOCK (Straight E-W Block North of Main Building, South of Golden Jubilee Garden)
     // -------------------------------------------------------------------------
     {
       const lm = LANDMARK_BY_ID.get('new-academic')!;
       const g = new THREE.Group();
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(17.4, 0.45, 5.8), plinthMat);
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(15.4, 0.44, 4.4), plinthMat);
       plinth.position.y = 0.22;
 
-      const southWing = new THREE.Mesh(new THREE.BoxGeometry(16.4, 4.4, 2.2), wallMat);
-      southWing.position.set(0, 2.65, 1.35);
-      const northWing = new THREE.Mesh(new THREE.BoxGeometry(16.4, 4.4, 2.2), wallMat);
-      northWing.position.set(0, 2.65, -1.35);
-      const atrium = new THREE.Mesh(new THREE.BoxGeometry(6.2, 4.7, 4.8), glassMat);
-      atrium.position.set(0, 2.8, 0);
+      const mainBlock = new THREE.Mesh(new THREE.BoxGeometry(14.6, 4.35, 3.6), wallMat);
+      mainBlock.position.set(0, 2.6, 0);
+      const atrium = new THREE.Mesh(new THREE.BoxGeometry(5.2, 4.65, 3.8), glassMat);
+      atrium.position.set(0, 2.75, 0);
+      const roofMain = new THREE.Mesh(new THREE.BoxGeometry(15.0, 0.26, 3.9), roofSlabMat);
+      roofMain.position.set(0, 4.9, 0);
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.45, 4.1), roofSlabMat);
+      crown.position.set(0, 5.22, 0);
+      const ridgeSolar = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.14, 1.3), solarMat);
+      ridgeSolar.position.set(0, 5.08, -0.7);
+      ridgeSolar.rotation.x = 0.2;
 
-      const parapetS = new THREE.Mesh(new THREE.BoxGeometry(16.8, 0.26, 2.5), roofSlabMat);
-      parapetS.position.set(0, 4.98, 1.35);
-      const parapetN = new THREE.Mesh(new THREE.BoxGeometry(16.8, 0.26, 2.5), roofSlabMat);
-      parapetN.position.set(0, 4.98, -1.35);
-      const crown = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.52, 5.2), roofSlabMat);
-      crown.position.set(0, 5.32, 0);
-
-      g.add(plinth, southWing, northWing, atrium, parapetS, parapetN, crown);
+      g.add(plinth, mainBlock, atrium, roofMain, crown, ridgeSolar);
       registerLandmark(g, lm);
     }
 
     // -------------------------------------------------------------------------
-    // 4. DEPARTMENT OF ARCHITECTURE & LT-1/LT-2 (East Side / Diamond Jubilee Gate)
-    //    Features the distinctive angled parallel white-roofed studio wings
+    // 5. DEPARTMENT OF ARCHITECTURE & IT/CSE OCTAGON (CAD OPEN COURT 7 Ring)
+    //    Features the distinctive 45°-rotated angled pods + white slanted studio roofs
     // -------------------------------------------------------------------------
     {
       const lm = LANDMARK_BY_ID.get('arch-lt')!;
       const g = new THREE.Group();
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.42, 7.6), plinthMat);
-      plinth.position.y = 0.21;
+      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 6.1, 0.4, 8), plinthMat);
+      plinth.position.y = 0.2;
 
-      const archHall = new THREE.Mesh(new THREE.BoxGeometry(10.6, 3.6, 2.4), wallMat);
-      archHall.position.set(0, 2.25, -2.0);
-      const lt1 = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.2, 2.8), porticoStoneMat);
-      lt1.position.set(-3.2, 2.05, 1.5);
-      const lt2 = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.2, 2.8), porticoStoneMat);
-      lt2.position.set(3.2, 2.05, 1.5);
-      const studioCourt = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.14, 2.6), lawnMat);
-      studioCourt.position.set(0, 0.48, 1.5);
+      // Central Open Court 7 Courtyard Lawn
+      const openCourt = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 2.7, 0.16, 8), lawnMat);
+      openCourt.position.y = 0.46;
 
-      // Iconic angled parallel white-roofed Architecture Studio ribs visible in satellite photos
-      for (const sx of [-3.4, -1.1, 1.2, 3.5]) {
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.48, 2.5), roofSlabMat);
-        rib.position.set(sx, 4.25, -2.0);
-        rib.rotation.y = 0.42;
-        g.add(rib);
-      }
+      // North Semicircular GIS / Seminar Head
+      const northHead = new THREE.Mesh(new THREE.BoxGeometry(4.4, 3.5, 1.8), wallMat);
+      northHead.position.set(0, 2.15, -3.7);
+      const northHeadRoof = new THREE.Mesh(new THREE.BoxGeometry(4.7, 0.28, 2.1), roofSlabMat);
+      northHeadRoof.position.set(0, 4.02, -3.7);
 
-      const glassNorth = new THREE.Mesh(new THREE.BoxGeometry(8.6, 1.3, 2.5), glassMat);
-      glassNorth.position.set(0, 2.45, -2.0);
-      g.add(plinth, archHall, lt1, lt2, studioCourt, glassNorth);
+      g.add(plinth, openCourt, northHead, northHeadRoof);
+
+      // 6 Angled Octagonal Studio & Computing Pods around Open Court 7 (exact match to Main_GF / Main_FF)
+      const pods: Array<[number, number, number, number, number]> = [
+        [-3.2, -2.5, Math.PI / 4, 3.1, 1.75], // NW: Seminar Hall / Computing Lab
+        [-4.2, 0.1, 0, 1.75, 3.1], // W: Programming Lab 4
+        [-3.1, 2.5, -Math.PI / 4, 3.1, 1.75], // SW: Programming Lab 3
+        [3.2, -2.5, -Math.PI / 4, 3.1, 1.75], // NE: Exhibition / Programming Lab 5
+        [4.2, 0.1, 0, 1.75, 3.1], // E: IoT Lab
+        [3.1, 2.5, Math.PI / 4, 3.1, 1.75], // SE: Hardware / Microprocessor Lab
+      ];
+
+      pods.forEach(([px, pz, rotY, pw, pd]) => {
+        const pod = new THREE.Mesh(new THREE.BoxGeometry(pw, 3.3, pd), wallMat);
+        pod.position.set(px, 2.05, pz);
+        pod.rotation.y = rotY;
+        const podRoof = new THREE.Mesh(new THREE.BoxGeometry(pw + 0.24, 0.34, pd + 0.24), roofSlabMat);
+        podRoof.position.set(px, 3.88, pz);
+        podRoof.rotation.y = rotY;
+        const podSolar = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.72, 0.1, pd * 0.55), solarMat);
+        podSolar.position.set(px, 4.1, pz);
+        podSolar.rotation.y = rotY;
+        g.add(pod, podRoof, podSolar);
+      });
+
       registerLandmark(g, lm);
     }
 
     // -------------------------------------------------------------------------
-    // 5. ARCHITECTURE LAB & CAD STUDIOS (East Wing south of Dept. of Architecture)
+    // 6. ARCHITECTURE CAD, DATA SCIENCE & LT WING (South Connector into Main Bldg)
     // -------------------------------------------------------------------------
     {
       const lm = LANDMARK_BY_ID.get('arch-lab')!;
       const g = new THREE.Group();
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.42, 6.2), plinthMat);
-      plinth.position.y = 0.21;
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.4, 6.2), plinthMat);
+      plinth.position.y = 0.2;
 
-      const studioLawn = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.14, 3.4), lawnMat);
-      studioLawn.position.set(-1.6, 0.48, 0.8);
-      const modelBay = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.3, 5.6), wallMat);
-      modelBay.position.set(2.4, 2.05, 0);
-      // Angled studio wings facing the courtyard matching Google Maps Photo 1
-      for (let i = 0; i < 3; i++) {
-        const wing = new THREE.Mesh(new THREE.BoxGeometry(1.3, 3.1, 3.2), wallMat);
-        wing.position.set(-3.2 + i * 2.0, 1.95, -1.1);
-        wing.rotation.y = 0.42;
-        const wingRoof = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.24, 3.35), roofSlabMat);
-        wingRoof.position.set(-3.2 + i * 2.0, 3.62, -1.1);
-        wingRoof.rotation.y = 0.42;
-        g.add(wing, wingRoof);
-      }
-      const roofBay = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.24, 5.9), roofSlabMat);
-      roofBay.position.set(2.4, 3.82, 0);
+      const northConnector = new THREE.Mesh(new THREE.BoxGeometry(8.8, 3.4, 1.8), wallMat);
+      northConnector.position.set(0, 2.1, -2.0);
+      const northConnectorRoof = new THREE.Mesh(new THREE.BoxGeometry(9.1, 0.24, 2.05), roofSlabMat);
+      northConnectorRoof.position.set(0, 3.92, -2.0);
 
-      g.add(plinth, studioLawn, modelBay, roofBay);
+      const westWing = new THREE.Mesh(new THREE.BoxGeometry(1.9, 3.2, 4.2), wallMat);
+      westWing.position.set(-3.3, 2.0, 0.8);
+      const westRoof = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.24, 4.45), roofSlabMat);
+      westRoof.position.set(-3.3, 3.72, 0.8);
+
+      const eastWing = new THREE.Mesh(new THREE.BoxGeometry(1.9, 3.2, 4.2), wallMat);
+      eastWing.position.set(3.3, 2.0, 0.8);
+      const eastRoof = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.24, 4.45), roofSlabMat);
+      eastRoof.position.set(3.3, 3.72, 0.8);
+
+      const openArea = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.14, 3.4), lawnMat);
+      openArea.position.set(0, 0.46, 0.6);
+
+      const ltPavilion = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.8, 1.8), porticoStoneMat);
+      ltPavilion.position.set(0, 1.8, 2.4);
+
+      g.add(plinth, northConnector, northConnectorRoof, westWing, westRoof, eastWing, eastRoof, openArea, ltPavilion);
       registerLandmark(g, lm);
     }
 
     // -------------------------------------------------------------------------
-    // 6. MITS LIBRARY / LRC (East of Main Building along East Spine)
+    // 7. MITS LIBRARY / LRC (CAD-Accurate Rectangular Colonnaded Hall East of Main Bldg)
     // -------------------------------------------------------------------------
     {
       const lm = LANDMARK_BY_ID.get('library')!;
       const g = new THREE.Group();
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.9, 0.42, 24), plinthMat);
-      base.position.y = 0.21;
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 3.8, 3.5, 24), wallMat);
-      core.position.y = 2.18;
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(3.92, 3.92, 1.4, 24), glassMat);
-      band.position.y = 2.45;
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.4, 0.38, 24), roofSlabMat);
-      cap.position.y = 4.1;
-      const lantern = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.8, 0.65, 16), accentBlueMat);
-      lantern.position.y = 4.55;
-      g.add(base, core, band, cap, lantern);
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2;
-        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.5, 0.44), porticoStoneMat);
-        fin.position.set(Math.cos(a) * 4.15, 2.18, Math.sin(a) * 4.15);
-        fin.rotation.y = -a;
-        g.add(fin);
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.44, 5.4), plinthMat);
+      plinth.position.y = 0.22;
+
+      const hall = new THREE.Mesh(new THREE.BoxGeometry(10.4, 3.6, 4.4), wallMat);
+      hall.position.y = 2.24;
+      const glassBand = new THREE.Mesh(new THREE.BoxGeometry(10.52, 1.45, 4.52), glassMat);
+      glassBand.position.y = 2.45;
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.3, 5.0), roofSlabMat);
+      roof.position.y = 4.18;
+      const skylight = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.35, 2.0), accentBlueMat);
+      skylight.position.y = 4.45;
+      const eastPortico = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.8, 2.4), porticoStoneMat);
+      eastPortico.position.set(5.4, 1.8, 0);
+
+      g.add(plinth, hall, glassBand, roof, skylight, eastPortico);
+      // Rhythmic exterior concrete piers matching CAD GF/FF column grid
+      for (const cx of [-4.4, -2.2, 0, 2.2, 4.4]) {
+        for (const cz of [-2.35, 2.35]) {
+          const pier = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.6, 0.28), porticoStoneMat);
+          pier.position.set(cx, 2.24, cz);
+          g.add(pier);
+        }
       }
       registerLandmark(g, lm);
     }
 
     // -------------------------------------------------------------------------
-    // 7. MBA BLOCK (West Campus Academic Zone)
+    // 8. MBA, DRONE TECH & C-SHAPED NCC WEST BLOCK (North of Statue Ground)
     // -------------------------------------------------------------------------
     {
       const lm = LANDMARK_BY_ID.get('mba-block')!;
       const g = new THREE.Group();
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.45, 8.2), plinthMat);
-      plinth.position.y = 0.22;
-      const lower = new THREE.Mesh(new THREE.BoxGeometry(8.2, 2.4, 7.0), wallMat);
-      lower.position.y = 1.65;
-      const upper = new THREE.Mesh(new THREE.BoxGeometry(6.4, 2.0, 5.4), wallMat);
-      upper.position.set(-0.3, 3.85, -0.3);
-      const gl1 = new THREE.Mesh(new THREE.BoxGeometry(8.34, 1.05, 2.5), glassMat);
-      gl1.position.set(0, 1.8, 1.8);
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(6.9, 0.3, 5.9), roofSlabMat);
-      cap.position.set(-0.3, 4.95, -0.3);
-      g.add(plinth, lower, upper, gl1, cap);
+
+      // MBA / Department of Drone Technology (East-Center West-Campus Building)
+      const mbaPlinth = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.44, 5.4), plinthMat);
+      mbaPlinth.position.set(1.6, 0.22, 0);
+      const mbaBody = new THREE.Mesh(new THREE.BoxGeometry(8.8, 3.4, 4.4), wallMat);
+      mbaBody.position.set(1.6, 2.14, 0);
+      const mbaUpper = new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.4, 3.2), wallMat);
+      mbaUpper.position.set(1.2, 4.45, -0.3);
+      const mbaGlass = new THREE.Mesh(new THREE.BoxGeometry(7.8, 1.35, 4.52), glassMat);
+      mbaGlass.position.set(1.6, 2.3, 0);
+      const mbaRoof = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.26, 4.7), roofSlabMat);
+      mbaRoof.position.set(1.6, 3.96, 0);
+      const mbaCrown = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.24, 3.5), roofSlabMat);
+      mbaCrown.position.set(1.2, 5.26, -0.3);
+
+      // C-Shaped NCC Block directly West of MBA Block (exact match to Main_GF.pdf far left)
+      const nccPlinth = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.36, 7.2), plinthMat);
+      nccPlinth.position.set(-7.6, 0.18, 0.2);
+      const nccWest = new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.6, 6.6), porticoStoneMat);
+      nccWest.position.set(-9.4, 1.66, 0.2);
+      const nccNorth = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.6, 1.6), wallMat);
+      nccNorth.position.set(-7.8, 1.66, -2.3);
+      const nccSouth = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.6, 1.6), wallMat);
+      nccSouth.position.set(-7.8, 1.66, 2.7);
+      const nccCourt = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.14, 3.2), lawnMat);
+      nccCourt.position.set(-6.9, 0.42, 0.2);
+
+      g.add(
+        mbaPlinth,
+        mbaBody,
+        mbaUpper,
+        mbaGlass,
+        mbaRoof,
+        mbaCrown,
+        nccPlinth,
+        nccWest,
+        nccNorth,
+        nccSouth,
+        nccCourt,
+      );
       registerLandmark(g, lm);
     }
 
     // -------------------------------------------------------------------------
-    // 8. BOYS HOSTEL COMPLEX (Far North near Indramani Nagar Marg — Hostel 1 & 3)
+    // 9. MITS MEDICAL DISPENSARY & GYMNASIUM (Greenery North of MBA Block)
+    // -------------------------------------------------------------------------
+    {
+      const lm = LANDMARK_BY_ID.get('medical-dispensary')!;
+      const g = new THREE.Group();
+      const dispPlinth = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.34, 3.8), plinthMat);
+      dispPlinth.position.set(-1.2, 0.17, 0.8);
+      const dispBody = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.2, 3.0), waterTankMat);
+      dispBody.position.set(-1.2, 1.44, 0.8);
+      const dispRoof = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.22, 3.4), roofSlabMat);
+      dispRoof.position.set(-1.2, 2.65, 0.8);
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.1, 0.38), heritageRedMat);
+      crossH.position.set(-1.2, 2.8, 0.8);
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.1, 1.3), heritageRedMat);
+      crossV.position.set(-1.2, 2.8, 0.8);
+
+      // Adjacent Indoor Gymnasium toward Main Campus Drive
+      const gymBody = new THREE.Mesh(new THREE.BoxGeometry(4.6, 2.8, 3.2), wallMat);
+      gymBody.position.set(4.5, 1.4, -2.2);
+      const gymRoof = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.35, 3.5), roofTrimMat);
+      gymRoof.position.set(4.5, 2.95, -2.2);
+
+      g.add(dispPlinth, dispBody, dispRoof, crossH, crossV, gymBody, gymRoof);
+      registerLandmark(g, lm);
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. BOYS HOSTEL COMPLEX (Far North near Indramani Nagar Marg — Hostel 1 & 3)
     // -------------------------------------------------------------------------
     {
       const lm = LANDMARK_BY_ID.get('boys-hostel')!;
       const g = new THREE.Group();
-      // Boys Hostel No. 1 (Large dual-wing complex beside Indramani Nagar Marg at world [-5, -68])
       const plinth1 = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.45, 7.6), plinthMat);
-      plinth1.position.set(-2.0, 0.22, -6.5);
+      plinth1.position.set(-1.0, 0.22, -6.5);
       const bh1North = new THREE.Mesh(new THREE.BoxGeometry(15.0, 3.8, 2.6), hostelWallMat);
-      bh1North.position.set(-2.0, 2.35, -8.4);
+      bh1North.position.set(-1.0, 2.35, -8.4);
       const bh1South = new THREE.Mesh(new THREE.BoxGeometry(15.0, 3.8, 2.6), hostelWallMat);
-      bh1South.position.set(-2.0, 2.35, -4.6);
+      bh1South.position.set(-1.0, 2.35, -4.6);
       const bh1Spine = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.8, 5.0), hostelWallMat);
-      bh1Spine.position.set(-2.0, 2.35, -6.5);
+      bh1Spine.position.set(-1.0, 2.35, -6.5);
       const roof1N = new THREE.Mesh(new THREE.BoxGeometry(15.4, 0.24, 2.9), roofSlabMat);
-      roof1N.position.set(-2.0, 4.35, -8.4);
+      roof1N.position.set(-1.0, 4.35, -8.4);
       const roof1S = new THREE.Mesh(new THREE.BoxGeometry(15.4, 0.24, 2.9), roofSlabMat);
-      roof1S.position.set(-2.0, 4.35, -4.6);
+      roof1S.position.set(-1.0, 4.35, -4.6);
 
-      // Boys Hostel No. 3 (South edge of northern forest loop at world [0, -53])
       const plinth3 = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.42, 6.2), plinthMat);
       plinth3.position.set(3.0, 0.21, 8.5);
       const bh3Body = new THREE.Mesh(new THREE.BoxGeometry(10.6, 3.5, 3.0), hostelWallMat);
@@ -1206,7 +1500,7 @@ export function Campus3DScene({
       roof3.position.set(3.0, 4.02, 8.5);
 
       const tank1 = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 1.0, 12), waterTankMat);
-      tank1.position.set(4.0, 4.8, -8.4);
+      tank1.position.set(4.5, 4.8, -8.4);
       const tank2 = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 1.0, 12), waterTankMat);
       tank2.position.set(6.0, 4.5, 8.5);
 
@@ -1228,57 +1522,61 @@ export function Campus3DScene({
     }
 
     // -------------------------------------------------------------------------
-    // 9. GIRLS HOSTEL COMPLEX (West of Girls Hostel Rd, NW of Playground)
+    // 11. GIRLS HOSTEL COMPLEX (West Perimeter NW of Playground)
     // -------------------------------------------------------------------------
     {
       const lm = LANDMARK_BY_ID.get('girls-hostel')!;
       const g = new THREE.Group();
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(14.2, 0.45, 10.6), plinthMat);
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.45, 9.6), plinthMat);
       plinth.position.y = 0.22;
-      const wingA = new THREE.Mesh(new THREE.BoxGeometry(12.6, 3.8, 3.1), hostelWallMat);
-      wingA.position.set(0, 2.35, -3.0);
-      const wingB = new THREE.Mesh(new THREE.BoxGeometry(12.6, 3.8, 3.1), hostelWallMat);
-      wingB.position.set(0, 2.35, 2.8);
-      const westCorridor = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.8, 7.0), hostelWallMat);
-      westCorridor.position.set(-4.7, 2.35, -0.1);
-      const courtyardLawn = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.14, 2.8), lawnMat);
-      courtyardLawn.position.set(1.2, 0.5, -0.1);
-      const roofA = new THREE.Mesh(new THREE.BoxGeometry(13.0, 0.25, 3.4), roofSlabMat);
-      roofA.position.set(0, 4.35, -3.0);
-      const roofB = new THREE.Mesh(new THREE.BoxGeometry(13.0, 0.25, 3.4), roofSlabMat);
-      roofB.position.set(0, 4.35, 2.8);
+      const wingA = new THREE.Mesh(new THREE.BoxGeometry(11.2, 3.8, 2.8), hostelWallMat);
+      wingA.position.set(0, 2.35, -2.7);
+      const wingB = new THREE.Mesh(new THREE.BoxGeometry(11.2, 3.8, 2.8), hostelWallMat);
+      wingB.position.set(0, 2.35, 2.5);
+      const westCorridor = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.8, 6.4), hostelWallMat);
+      westCorridor.position.set(-4.2, 2.35, -0.1);
+      const courtyardLawn = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.14, 2.4), lawnMat);
+      courtyardLawn.position.set(1.0, 0.5, -0.1);
+      const roofA = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.25, 3.1), roofSlabMat);
+      roofA.position.set(0, 4.35, -2.7);
+      const roofB = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.25, 3.1), roofSlabMat);
+      roofB.position.set(0, 4.35, 2.5);
       const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 1.0, 12), waterTankMat);
-      tank.position.set(-4.5, 4.85, -3.0);
+      tank.position.set(-4.0, 4.85, -2.7);
       g.add(plinth, wingA, wingB, westCorridor, courtyardLawn, roofA, roofB, tank);
       registerLandmark(g, lm);
     }
 
     // -------------------------------------------------------------------------
-    // 10. MITS CANTEEN & SHIVJI MANDIR (East Spine South of Library)
+    // 12. SHIVJI MANDIR, MITS CANTEEN & SOUTH PLAZA (SE of Startup Cell, S of Library)
     // -------------------------------------------------------------------------
     {
       const lm = LANDMARK_BY_ID.get('canteen')!;
       const g = new THREE.Group();
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(8.0, 0.35, 5.4), plinthMat);
-      plinth.position.y = 0.18;
-      const pavilion = new THREE.Mesh(new THREE.BoxGeometry(6.2, 2.3, 4.0), wallMat);
-      pavilion.position.y = 1.45;
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.24, 4.8), roofSlabMat);
-      roof.position.y = 2.72;
-      const counterGlow = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.85, 4.14), glassMat);
-      counterGlow.position.y = 1.45;
-      // Adjacent Shivji Mandir shrine on the west edge facing Main Building
-      const mandirBase = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.3, 0.3, 8), plinthMat);
-      mandirBase.position.set(-5.2, 0.15, -1.6);
-      const mandirSanctum = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.85, 1.15, 8), templeStoneMat);
-      mandirSanctum.position.set(-5.2, 0.85, -1.6);
-      const mandirSpire = new THREE.Mesh(new THREE.ConeGeometry(0.82, 1.25, 8), templeStoneMat);
-      mandirSpire.position.set(-5.2, 2.02, -1.6);
-      g.add(plinth, pavilion, roof, counterGlow, mandirBase, mandirSanctum, mandirSpire);
-      for (const [ux, uz] of [[-2.4, 3.1], [0, 3.3], [2.4, 3.1]]) {
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.35, 4.8), plinthMat);
+      plinth.position.set(2.2, 0.18, 0.5);
+      const pavilion = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.3, 3.6), wallMat);
+      pavilion.position.set(2.2, 1.45, 0.5);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.24, 4.4), roofSlabMat);
+      roof.position.set(2.2, 2.72, 0.5);
+      const counterGlow = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.85, 3.74), glassMat);
+      counterGlow.position.set(2.2, 1.45, 0.5);
+
+      // Shivji Mandir shrine immediately SE of Startup Cell (exact match to CAD & Photos 1, 2, 5)
+      const mandirPad = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.28, 3.2), porticoStoneMat);
+      mandirPad.position.set(-4.1, 0.14, -1.6);
+      const mandirBase = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.25, 0.3, 8), plinthMat);
+      mandirBase.position.set(-4.1, 0.42, -1.6);
+      const mandirSanctum = new THREE.Mesh(new THREE.CylinderGeometry(0.74, 0.84, 1.2, 8), templeStoneMat);
+      mandirSanctum.position.set(-4.1, 1.12, -1.6);
+      const mandirSpire = new THREE.Mesh(new THREE.ConeGeometry(0.82, 1.3, 8), templeStoneMat);
+      mandirSpire.position.set(-4.1, 2.35, -1.6);
+
+      g.add(plinth, pavilion, roof, counterGlow, mandirPad, mandirBase, mandirSanctum, mandirSpire);
+      for (const [ux, uz] of [[0.2, 3.6], [2.2, 3.8], [4.2, 3.6]]) {
         const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.5, 8), roofTrimMat);
         pole.position.set(ux, 0.85, uz);
-        const shade = new THREE.Mesh(new THREE.ConeGeometry(0.9, 0.42, 8), accentBlueMat);
+        const shade = new THREE.Mesh(new THREE.ConeGeometry(0.85, 0.4, 8), accentBlueMat);
         shade.position.set(ux, 1.72, uz);
         g.add(pole, shade);
       }
@@ -1286,22 +1584,23 @@ export function Campus3DScene({
     }
 
     // -------------------------------------------------------------------------
-    // 11. MITS PLAYGROUND & TRACK (North-Central Earth & Grass Field)
+    // 13. MITS PLAYGROUND & TRACK (Wide North-Central Athletics Field North of Workshop)
     // -------------------------------------------------------------------------
-    let playgroundTex = createPlaygroundTexture(daylightMode);
+    const playgroundTex = createPlaygroundTexture(true);
     playgroundTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
     const playgroundMat = new THREE.MeshStandardMaterial({
       map: playgroundTex,
+      color: 0xf6f1e4,
       roughness: 0.92,
       metalness: 0.02,
     });
     {
       const lm = LANDMARK_BY_ID.get('playground')!;
       const g = new THREE.Group();
-      const turf = new THREE.Mesh(new THREE.BoxGeometry(24.0, 0.18, 18.0), playgroundMat);
+      const turf = new THREE.Mesh(new THREE.BoxGeometry(29.0, 0.18, 16.5), playgroundMat);
       turf.position.y = 0.09;
       g.add(turf);
-      for (const [fx, fz] of [[-12.2, -9.2], [12.2, -9.2], [-12.2, 9.2], [12.2, 9.2]]) {
+      for (const [fx, fz] of [[-14.6, -8.4], [14.6, -8.4], [-14.6, 8.4], [14.6, 8.4]]) {
         const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 5.2, 8), roofTrimMat);
         mast.position.set(fx, 2.6, fz);
         const head = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.35, 0.35), waterTankMat);
@@ -1312,7 +1611,7 @@ export function Campus3DScene({
     }
 
     // -------------------------------------------------------------------------
-    // 12. BASKETBALL & VOLLEYBALL COURTS (South-East near Gate No. 2)
+    // 14. VOLLEYBALL (WEST) & BASKETBALL (EAST) COURTS (South-East near Gate No. 2)
     // -------------------------------------------------------------------------
     const bballTex = createCourtTexture('basketball');
     bballTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
@@ -1321,72 +1620,82 @@ export function Campus3DScene({
     {
       const lm = LANDMARK_BY_ID.get('courts')!;
       const g = new THREE.Group();
-      const bball = new THREE.Mesh(
-        new THREE.BoxGeometry(8.8, 0.18, 5.4),
-        new THREE.MeshStandardMaterial({ map: bballTex, roughness: 0.72, metalness: 0.05 }),
-      );
-      bball.position.set(1.6, 0.1, -1.8);
+      // Volleyball court sits to the West beside Stage Pavilion (Photo 1)
       const vball = new THREE.Mesh(
-        new THREE.BoxGeometry(7.2, 0.18, 4.2),
+        new THREE.BoxGeometry(6.4, 0.18, 3.8),
         new THREE.MeshStandardMaterial({ map: vballTex, roughness: 0.72, metalness: 0.05 }),
       );
-      vball.position.set(-2.0, 0.1, 3.2);
-      for (const hx of [-2.6, 5.8]) {
+      vball.position.set(-4.4, 0.1, -0.8);
+      const net = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.65, 3.6),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.72 }),
+      );
+      net.position.set(-4.4, 0.88, -0.8);
+
+      // Terracotta Basketball court sits to the East inside Gate No. 2 corner (Photo 1)
+      const bball = new THREE.Mesh(
+        new THREE.BoxGeometry(7.8, 0.18, 5.0),
+        new THREE.MeshStandardMaterial({ map: bballTex, roughness: 0.72, metalness: 0.05 }),
+      );
+      bball.position.set(2.8, 0.1, 0.4);
+      for (const hx of [-0.9, 6.5]) {
         const hoopPost = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 1.8, 8), roofTrimMat);
-        hoopPost.position.set(hx, 0.9, -1.8);
+        hoopPost.position.set(hx, 0.9, 0.4);
         const board = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.65, 0.95), waterTankMat);
-        board.position.set(hx + (hx < 2 ? 0.25 : -0.25), 1.65, -1.8);
+        board.position.set(hx + (hx < 2 ? 0.25 : -0.25), 1.65, 0.4);
         g.add(hoopPost, board);
       }
-      const net = new THREE.Mesh(
-        new THREE.BoxGeometry(0.06, 0.65, 4.0),
-        new THREE.MeshStandardMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.7 }),
-      );
-      net.position.set(-2.0, 0.88, 3.2);
-      g.add(bball, vball, net);
+      g.add(vball, net, bball);
       registerLandmark(g, lm);
     }
 
     // -------------------------------------------------------------------------
-    // 13. STAGE GROUND (Open Amphitheatre Lawn South of Main Building)
+    // 15. STAGE GROUND (Lawn South of Main Building + East-Edge White Cross/T Stage Pavilion)
     // -------------------------------------------------------------------------
     {
       const lm = LANDMARK_BY_ID.get('stage-ground')!;
       const g = new THREE.Group();
-      const lawn = new THREE.Mesh(new THREE.BoxGeometry(15.5, 0.16, 10.2), lawnMat);
+      const lawn = new THREE.Mesh(new THREE.BoxGeometry(17.2, 0.16, 11.8), lawnMat);
       lawn.position.y = 0.08;
-      const stageDeck = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.7, 3.6), porticoStoneMat);
-      stageDeck.position.set(0, 0.4, -2.5);
-      const stageArch = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.25, 3.8), roofSlabMat);
-      stageArch.position.set(0, 2.8, -2.5);
-      const pL = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 2.2, 8), roofTrimMat);
-      pL.position.set(-3.1, 1.65, -2.5);
-      const pR = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 2.2, 8), roofTrimMat);
-      pR.position.set(3.1, 1.65, -2.5);
-      g.add(lawn, stageDeck, stageArch, pL, pR);
+      // Signature White Cross/T-Shaped Stage Pavilion on the EAST edge facing West (Photos 1 & 4)
+      const stageDeck = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.55, 5.4), waterTankMat);
+      stageDeck.position.set(9.1, 0.35, 0);
+      const stageWing = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.5, 2.2), waterTankMat);
+      stageWing.position.set(9.2, 0.32, 0);
+      const stageRoof = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.24, 5.6), roofSlabMat);
+      stageRoof.position.set(9.1, 2.65, 0);
+      for (const pz of [-2.3, 2.3]) {
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 2.1, 8), roofTrimMat);
+        pillar.position.set(8.2, 1.55, pz);
+        g.add(pillar);
+      }
+      g.add(lawn, stageDeck, stageWing, stageRoof);
       registerLandmark(g, lm);
     }
 
     // -------------------------------------------------------------------------
-    // 14. STATUE GROUND (Heritage Entrance Lawn West of Main Campus Drive)
+    // 16. STATUE GROUND (Heritage Square Lawn with Framed Central Monument Courtyard)
     // -------------------------------------------------------------------------
     {
       const lm = LANDMARK_BY_ID.get('statue-ground')!;
       const g = new THREE.Group();
-      const lawn = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.16, 10.5), lawnMat);
+      const lawn = new THREE.Mesh(new THREE.BoxGeometry(14.4, 0.16, 13.8), lawnMat);
       lawn.position.y = 0.08;
-      const plaza = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 3.1, 0.35, 24), plinthMat);
-      plaza.position.y = 0.25;
-      const pedestal = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.7, 1.4), porticoStoneMat);
-      pedestal.position.y = 1.25;
-      const statueFigure = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.45, 1.45, 12), templeStoneMat);
-      statueFigure.position.y = 2.8;
-      g.add(lawn, plaza, pedestal, statueFigure);
+      // Characteristic square framed courtyard monument from Google Earth Photos 2, 3, 6, 7
+      const frameOuter = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.28, 4.0), porticoStoneMat);
+      frameOuter.position.y = 0.2;
+      const frameInner = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.32, 3.0), lawnMat);
+      frameInner.position.y = 0.22;
+      const pedestal = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.55, 1.3), porticoStoneMat);
+      pedestal.position.y = 1.05;
+      const statueFigure = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.44, 1.4, 12), templeStoneMat);
+      statueFigure.position.y = 2.5;
+      g.add(lawn, frameOuter, frameInner, pedestal, statueFigure);
       registerLandmark(g, lm);
     }
 
     // -------------------------------------------------------------------------
-    // 15. MITS MAIN GATE & VISITOR PARKING (Racecourse Road Entrance)
+    // 17. MITS MAIN GATE & VISITOR PARKING (Racecourse Road Entrance)
     // -------------------------------------------------------------------------
     {
       const lm = LANDMARK_BY_ID.get('main-gate')!;
@@ -1406,7 +1715,7 @@ export function Campus3DScene({
     }
 
     // -------------------------------------------------------------------------
-    // 16. MITS WATER TANK & PUMP STATION
+    // 18. MITS WATER TANK & PUMP STATION
     // -------------------------------------------------------------------------
     {
       const lm = LANDMARK_BY_ID.get('water-tank')!;
@@ -1417,8 +1726,8 @@ export function Campus3DScene({
       bowl.position.set(0, 5.4, 0);
       const roofCone = new THREE.Mesh(new THREE.ConeGeometry(2.65, 1.0, 20), roofSlabMat);
       roofCone.position.set(0, 7.05, 0);
-      const pumpHouse = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.0, 2.6), wallMat);
-      pumpHouse.position.set(4.5, 1.0, 3.2);
+      const pumpHouse = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.9, 2.5), wallMat);
+      pumpHouse.position.set(4.2, 0.95, 2.8);
       g.add(pad, bowl, roofCone, pumpHouse);
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
@@ -1429,7 +1738,7 @@ export function Campus3DScene({
       registerLandmark(g, lm);
     }
 
-    // Gate No. 2 & Diamond Jubilee Gate visual portals
+    // Gate No. 2 & Diamond Jubilee Gate visual portals aligned to angled East Jubilee Rd
     const addSmallGate = (gx: number, gz: number, rotY = 0) => {
       const gateG = new THREE.Group();
       const p1 = new THREE.Mesh(new THREE.BoxGeometry(0.7, 2.6, 0.7), porticoStoneMat);
@@ -1443,43 +1752,55 @@ export function Campus3DScene({
       gateG.rotation.y = rotY;
       scene.add(gateG);
     };
-    addSmallGate(27.5, 42.0, 0); // Gate No. 2
-    addSmallGate(27.5, -10.5, Math.PI / 2); // Diamond Jubilee Gate
+    addSmallGate(31.2, 44.0, 0); // MITS Gate No. 2 (SE corner on Racecourse Rd)
+    addSmallGate(28.4, -7.2, Math.PI / 2 - 0.06); // Diamond Jubilee Gate (East Jubilee Rd)
 
     // -------------------------------------------------------------------------
-    // Instanced Deciduous Trees (Dense Woodland + Straight Avenue Borders)
+    // Instanced Deciduous Trees (Dense Woodland + Avenue & Lawn Borders)
     // -------------------------------------------------------------------------
     const treePositions: Array<[number, number, number]> = [];
     // Dense northern woodland separating Boys Hostel No. 1/No. 3, Girls Hostel & above Playground
-    for (let i = 0; i < 116; i++) {
+    for (let i = 0; i < 126; i++) {
       const angle = i * 2.39996;
-      const r = 8.0 + ((i * 7) % 28);
-      const tx = -12 + Math.cos(angle) * r * 1.45;
-      const tz = -47 + Math.sin(angle) * r * 0.85;
-      const nearBoys1 = Math.hypot(tx - -5.0, tz - -68.0) < 10.2;
-      const nearBoys3 = Math.hypot(tx - 0.0, tz - -53.0) < 8.4;
-      const nearGirls = Math.hypot(tx - -41.5, tz - -25.0) < 10.6;
-      const nearWorkshop = Math.hypot(tx - -5.5, tz - -14.5) < 7.8;
-      const nearPlayground = tx > -1 && tx < 25.5 && tz > -37.5 && tz < -17.5;
+      const r = 7.5 + ((i * 7) % 28);
+      const tx = -9 + Math.cos(angle) * r * 1.35;
+      const tz = -49 + Math.sin(angle) * r * 0.85;
+      const nearBoys1 = Math.hypot(tx - -7.0, tz - -68.0) < 10.2;
+      const nearBoys3 = Math.hypot(tx - -3.0, tz - -53.0) < 8.4;
+      const nearGirls = Math.hypot(tx - -32.0, tz - -25.5) < 9.8;
+      const nearWorkshop = Math.hypot(tx - 0.5, tz - -11.2) < 8.8;
+      const nearPlayground = tx > -10.5 && tx < 22.0 && tz > -35.5 && tz < -16.0;
+      const eastOfJubilee = tx > 24.5;
+      const westOfBorder = tx < -36.5;
       if (
         !nearBoys1 &&
         !nearBoys3 &&
         !nearGirls &&
         !nearWorkshop &&
         !nearPlayground &&
-        tz < -13 &&
+        !eastOfJubilee &&
+        !westOfBorder &&
+        tz < -14 &&
         tz > -71
       ) {
         treePositions.push([tx, tz, 0.92 + (i % 5) * 0.14]);
       }
     }
     const extraTreeCoords: Array<[number, number]> = [
-      [-14.8, 36], [-14.8, 26], [-14.8, 14], [-14.8, 4], [-14.8, -6],
-      [-9.2, 36], [-9.2, 26], [-9.2, 14], [-9.2, 4],
-      [-28, 36], [-34, 32], [-38, 14], [-40, -2], [-46, -15],
-      [13.5, 39], [29.8, 22], [29.8, 8], [29.8, -4], [29.8, -20], [29.8, -36], [29.8, -54],
-      [-7.5, 0.5], [11.5, 0.5], [-19, -22], [-22, -29],
-      [-31, -18], [16.5, 6.5], [16.5, 16.5],
+      // Main Campus Drive tree avenue
+      [-14.6, 39], [-14.6, 30], [-14.6, 20], [-14.6, 10], [-14.6, 0], [-14.6, -10],
+      [-9.4, 39], [-9.4, 30], [-9.4, 21], [-9.4, 3], [-9.4, -7],
+      // Statue Ground perimeter trees
+      [-31.2, 39], [-31.2, 32], [-27.5, 42.5], [-17.5, 42.5], [-26.5, 25.8], [-17.5, 25.8],
+      // Stage Ground & Main Building front lawn trees
+      [-6.5, 41.8], [0.0, 41.8], [6.5, 41.8], [-7.5, 25.4], [-2.5, 25.4], [8.5, 25.4],
+      // South-East Sports grove around Volleyball & Basketball Courts
+      [14.2, 39.5], [14.2, 29.0], [18.5, 40.5], [26.8, 40.5], [27.5, 27.5],
+      // West Campus greenery around Dispensary, Water Tank & NCC
+      [-28.5, 11.5], [-28.5, 3.0], [-25.0, 1.5], [-17.5, 12.2], [-34.5, -13.0],
+      // East Jubilee Rd tree border & Garden edges
+      [32.5, 34], [31.5, 18], [30.5, 4], [29.8, -16], [28.8, -32], [27.8, -50],
+      [-6.8, -5.8], [9.6, -5.8], [-5.2, 4.5], [9.5, 4.5],
     ];
     for (let i = 0; i < extraTreeCoords.length; i++) {
       treePositions.push([extraTreeCoords[i][0], extraTreeCoords[i][1], 0.86 + (i % 4) * 0.12]);
@@ -1492,6 +1813,29 @@ export function Campus3DScene({
     canopyGeo.translate(0, 2.05, 0);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3621, roughness: 0.92 });
     const canopyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84 });
+    // GPU Wind-Sway Shader on Instanced Tree Canopies
+    canopyMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWindTime = { value: 0 };
+      shader.uniforms.uWindStrength = { value: CAMPUS_3D_TUNING.speeds.windBaseSway };
+      canopyMat.userData.shader = shader;
+      shader.vertexShader =
+        'uniform float uWindTime;\nuniform float uWindStrength;\n' + shader.vertexShader;
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `
+        #include <begin_vertex>
+        float canopyHeightWeight = clamp((position.y - 0.95) * 0.48, 0.0, 1.0);
+        float treeSeed = 0.0;
+        #ifdef USE_INSTANCING
+          treeSeed = instanceMatrix[3][0] * 0.37 + instanceMatrix[3][2] * 0.29;
+        #endif
+        float gust = sin(uWindTime * 1.9 + treeSeed) + 0.45 * cos(uWindTime * 3.1 + treeSeed * 1.7);
+        transformed.x += gust * 0.14 * uWindStrength * canopyHeightWeight;
+        transformed.z += cos(uWindTime * 1.5 + treeSeed) * 0.09 * uWindStrength * canopyHeightWeight;
+        `,
+      );
+    };
+
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treePositions.length);
     const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, treePositions.length);
     trunks.castShadow = !isSoftwareGl;
@@ -1514,14 +1858,26 @@ export function Campus3DScene({
     canopies.computeBoundingSphere();
     scene.add(trunks, canopies);
 
+    // Modular Season System (foliage palette, lawn/ground tint, autumn leaves particles)
+    const seasonSystem = createSeasonSystem(treePositions.length);
+    scene.add(seasonSystem.group);
+
+    // Modular Weather System (clouds, exponential fog, GPU rain streaks, ground ripple shader)
+    const weatherSystem = createWeatherSystem();
+    scene.add(weatherSystem.group);
+
+    // Modular Living Scene System (moving vehicles + night headlights, pedestrians, cyclists, daytime birds)
+    const livingScene = createLivingSceneSystem();
+    scene.add(livingScene.group);
+
     // -------------------------------------------------------------------------
-    // Instanced Streetlamps
+    // Instanced Streetlamps + Warm Night Ground Light Pools
     // -------------------------------------------------------------------------
     const lampCoords: Array<[number, number]> = [
-      [-45, 42.4], [-28, 42.4], [-15, 42.4], [-8, 42.4], [8, 42.4], [24, 42.4], [42, 42.4],
-      [-10.2, 32], [-10.2, 20], [-10.2, 8], [-10.2, -3],
-      [-4, -8.8], [8, -8.8], [20, -8.8],
-      [25.2, 2], [25.2, 16], [25.2, 30],
+      [-42, 43.2], [-28, 43.2], [-15.5, 43.2], [-8, 43.2], [8, 43.2], [24, 43.2], [38, 43.2],
+      [-10.4, 34], [-10.4, 22], [-10.4, 10], [-10.4, -2], [-10.4, -14],
+      [13.8, -6.4], [21.0, -6.4], [26.8, -6.4],
+      [29.6, 24], [28.8, 10], [28.0, -2],
     ];
     const poleGeo = new THREE.CylinderGeometry(0.06, 0.09, 2.7, 6);
     poleGeo.translate(0, 1.35, 0);
@@ -1529,13 +1885,26 @@ export function Campus3DScene({
     bulbGeo.translate(0, 2.8, 0);
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.45, metalness: 0.75 });
     const bulbMat = new THREE.MeshStandardMaterial({
-      color: 0xe0f2fe,
-      emissive: 0x38bdf8,
-      emissiveIntensity: daylightMode ? 0.2 : 0.9,
+      color: 0xfff8dc,
+      emissive: new THREE.Color('#fde68a'),
+      emissiveIntensity: 0.15,
       roughness: 0.2,
     });
     const poles = new THREE.InstancedMesh(poleGeo, poleMat, lampCoords.length);
     const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, lampCoords.length);
+
+    const lampPoolTex = createLampPoolTexture();
+    const lampPoolGeo = new THREE.PlaneGeometry(5.2, 5.2);
+    lampPoolGeo.rotateX(-Math.PI / 2);
+    const lampPoolMat = new THREE.MeshBasicMaterial({
+      map: lampPoolTex,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const lampPools = new THREE.InstancedMesh(lampPoolGeo, lampPoolMat, lampCoords.length);
+
     lampCoords.forEach(([lx, lz], i) => {
       _vec3.set(lx, 0, lz);
       _quat.identity();
@@ -1543,24 +1912,28 @@ export function Campus3DScene({
       _mat4.compose(_vec3, _quat, _scale);
       poles.setMatrixAt(i, _mat4);
       bulbs.setMatrixAt(i, _mat4);
+      _vec3.set(lx, 0.07, lz);
+      _mat4.compose(_vec3, _quat, _scale);
+      lampPools.setMatrixAt(i, _mat4);
     });
     poles.computeBoundingSphere();
     bulbs.computeBoundingSphere();
-    scene.add(poles, bulbs);
+    lampPools.computeBoundingSphere();
+    scene.add(poles, bulbs, lampPools);
 
     // -------------------------------------------------------------------------
     // Instanced Parked Vehicles in MITS Parking Zones
     // -------------------------------------------------------------------------
     const carCoords: Array<[number, number, number]> = [
-      [-7.2, 42.3, 0], [-5.2, 42.3, 0], [-3.2, 42.3, 0], [-1.2, 42.3, 0],
-      [-25.4, 26.5, 0], [-23.6, 26.5, 0], [-21.8, 26.5, 0], [-20.0, 26.5, 0],
-      [21.6, 26.0, Math.PI / 2], [21.6, 27.6, Math.PI / 2], [23.8, 26.0, Math.PI / 2],
+      [-7.2, 43.9, 0], [-5.2, 43.9, 0], [-3.2, 43.9, 0], [-1.2, 43.9, 0],
+      [-25.4, 27.3, 0], [-23.6, 27.3, 0], [-21.8, 27.3, 0], [-20.0, 27.3, 0],
+      [21.6, 26.2, Math.PI / 2], [21.6, 27.6, Math.PI / 2], [23.8, 26.2, Math.PI / 2],
     ];
     const carGeo = new THREE.BoxGeometry(1.1, 0.55, 2.1);
     carGeo.translate(0, 0.3, 0);
     const carMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.5 });
     const cars = new THREE.InstancedMesh(carGeo, carMat, carCoords.length);
-    const carPalette = [new THREE.Color(0x2563eb), new THREE.Color(0x94a3b8), new THREE.Color(0xe2e8f0)];
+    const carPalette = [new THREE.Color(0x0f6b5c), new THREE.Color(0x94a3b8), new THREE.Color(0xe2e8f0)];
     carCoords.forEach(([cx, cz, ry], i) => {
       _vec3.set(cx, 0, cz);
       _quat.setFromAxisAngle(_upAxis, ry);
@@ -1822,39 +2195,8 @@ export function Campus3DScene({
     updateDynamicOverlaysRef.current = syncDynamicOverlays;
     syncDynamicOverlays();
 
-    applyLightingRef.current = (day: boolean) => {
-      scene.background = new THREE.Color(day ? 0x87b5d8 : 0x05070d);
-      scene.fog = new THREE.FogExp2(day ? 0x87b5d8 : 0x05070d, day ? 0.0028 : 0.0055);
-      hemi.color.setHex(day ? 0xe0f2fe : 0x7dd3fc);
-      hemi.groundColor.setHex(day ? 0x355e3b : 0x0f172a);
-      hemi.intensity = day ? 1.25 : 0.85;
-      keyLight.color.setHex(day ? 0xfff8e7 : 0xfff1d6);
-      keyLight.intensity = day ? 2.25 : 1.75;
-      fillLight.color.setHex(day ? 0xbae6fd : 0x8b5cf6);
-      fillLight.intensity = day ? 0.52 : 0.55;
-      heritageWallMat.color.setHex(day ? 0xffffff : 0x475569);
-      wallMat.color.setHex(day ? 0xffffff : 0x475569);
-      hostelWallMat.color.setHex(day ? 0xffffff : 0x475569);
-      porticoStoneMat.color.setHex(day ? 0xd6cfc2 : 0x475569);
-      plinthMat.color.setHex(day ? 0x94a3b8 : 0x0f172a);
-      roofSlabMat.color.setHex(day ? 0xcfd6de : 0x64748b);
-      lawnMat.color.setHex(day ? 0x3b7a44 : 0x0d3b2e);
-      bulbMat.emissiveIntensity = day ? 0.2 : 0.9;
-
-      const nextGround = createCampusGroundTexture(day);
-      nextGround.anisotropy = renderer.capabilities.getMaxAnisotropy();
-      groundTex.dispose();
-      groundTex = nextGround;
-      groundMat.map = groundTex;
-      groundMat.needsUpdate = true;
-
-      const nextPg = createPlaygroundTexture(day);
-      nextPg.anisotropy = renderer.capabilities.getMaxAnisotropy();
-      playgroundTex.dispose();
-      playgroundTex = nextPg;
-      playgroundMat.map = playgroundTex;
-      playgroundMat.needsUpdate = true;
-
+    syncEnvRef.current = (nextEnv: CampusEnvironmentState) => {
+      controls.enableRotate = !nextEnv.lockAngle;
       requestRenderRef.current?.();
     };
 
@@ -1914,7 +2256,15 @@ export function Campus3DScene({
     let renderBusy = false;
     let renderDirty = false;
     let lastTime = performance.now();
+    let elapsedSec = 0;
     let lastAzimuthSent = 999;
+    let firstFrameNotified = false;
+    let lowQualityMode = false;
+    const fpsSamples: number[] = [];
+    const _nightTint = new THREE.Color('#6a7b96');
+    const _wetTint = new THREE.Color('#7f94a3');
+    const _dayWhite = new THREE.Color('#ffffff');
+    const _tmpGroundColor = new THREE.Color();
 
     const afterDraw = (cb: () => void) => {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -1944,9 +2294,121 @@ export function Campus3DScene({
       renderBusy = true;
       frameId = requestAnimationFrame((now) => {
         renderDirty = false;
-        const dt = Math.min((now - lastTime) / 1000, 0.1);
+        const rawDt = (now - lastTime) / 1000;
+        const dt = Math.min(Math.max(rawDt, 0.001), 0.1);
         lastTime = now;
+        elapsedSec += dt;
 
+        // Track rolling FPS during continuous motion -> trigger automatic low-quality fallback if < 30fps
+        if (!isSoftwareGl && !lowQualityMode && rawDt > 0.002 && rawDt < 0.5) {
+          fpsSamples.push(1 / rawDt);
+          if (fpsSamples.length > CAMPUS_3D_TUNING.performance.fpsSampleFrames) {
+            fpsSamples.shift();
+            const avgFps = fpsSamples.reduce((a, b) => a + b, 0) / fpsSamples.length;
+            if (avgFps < CAMPUS_3D_TUNING.performance.fpsSampleFrames * 0 + CAMPUS_3D_TUNING.performance.fpsFallbackThreshold) {
+              lowQualityMode = true;
+              renderer.shadowMap.enabled = false;
+              keyLight.castShadow = false;
+              renderer.setPixelRatio(1);
+              composer?.setPixelRatio(1);
+            }
+          }
+        }
+
+        const env = envStateRef.current;
+        const targetHours = env.liveTime ? getLocalDecimalHours() : env.timeHours;
+
+        // 1) Update Seasons
+        const seasonState = seasonSystem.update(
+          dt,
+          elapsedSec,
+          env.season,
+          canopies,
+          lowQualityMode || isSoftwareGl,
+        );
+
+        // 2) Update Weather (smooth 1.5s crossfade)
+        const preSnapNight = skySystem.getCurrentTimeHours() < 6 || skySystem.getCurrentTimeHours() > 18.5 ? 1 : 0;
+        const weatherState = weatherSystem.update(
+          dt,
+          elapsedSec,
+          env.weather,
+          (scene.fog as THREE.FogExp2).color,
+          preSnapNight,
+          lowQualityMode || isSoftwareGl,
+        );
+
+        // 3) Update Sky, Solar/Lunar directional shadows & Atmosphere
+        const snap = skySystem.update(
+          dt,
+          targetHours,
+          weatherState.sunDim,
+          seasonState.skyTint,
+          seasonState.skyWarmth,
+          weatherState.rainWeight,
+        );
+
+        keyLight.position.copy(snap.sunDir).multiplyScalar(92);
+        keyLight.color.copy(snap.sunColor);
+        keyLight.intensity = snap.sunIntensity;
+        hemi.color.copy(snap.hemiSky);
+        hemi.groundColor.copy(snap.hemiGround);
+        hemi.intensity = snap.hemiIntensity;
+        fillLight.color.copy(snap.fillColor);
+        fillLight.intensity = snap.fillIntensity;
+
+        const fog = scene.fog as THREE.FogExp2;
+        fog.color.copy(snap.fogColor).lerp(new THREE.Color('#8e9fae'), weatherState.fogColorPull * 0.45);
+        fog.density = snap.fogDensity * weatherState.fogDensityMultiplier;
+        scene.background = fog.color;
+        scene.environmentIntensity = THREE.MathUtils.lerp(0.65, 0.25, snap.nightFactor);
+        renderer.toneMappingExposure = snap.exposure * (1 - weatherState.sunDim * 0.14);
+
+        // 4) Update Ground Wetness, Seasonal Tint, Facade Window Glow & Streetlamp Pools
+        _tmpGroundColor
+          .copy(seasonState.groundTint)
+          .lerp(_wetTint, weatherState.groundWetness * 0.48)
+          .lerp(_nightTint, snap.nightFactor * 0.58);
+        groundMat.color.copy(_tmpGroundColor);
+        groundMat.roughness = THREE.MathUtils.lerp(0.92, 0.34, weatherState.groundWetness);
+        groundMat.metalness = THREE.MathUtils.lerp(0.04, 0.22, weatherState.groundWetness);
+
+        playgroundMat.color.copy(_tmpGroundColor);
+        playgroundMat.roughness = THREE.MathUtils.lerp(0.92, 0.42, weatherState.groundWetness);
+        lawnMat.color.copy(seasonState.lawnTint).lerp(_nightTint, snap.nightFactor * 0.55);
+
+        const wallDim = THREE.MathUtils.lerp(1.0, 0.58, snap.nightFactor);
+        heritageWallMat.color.copy(_dayWhite).multiplyScalar(wallDim);
+        wallMat.color.copy(_dayWhite).multiplyScalar(wallDim);
+        hostelWallMat.color.copy(_dayWhite).multiplyScalar(wallDim);
+
+        const windowGlow = snap.windowGlow * 1.15;
+        heritageWallMat.emissiveIntensity = windowGlow;
+        wallMat.emissiveIntensity = windowGlow;
+        hostelWallMat.emissiveIntensity = windowGlow * 1.1;
+        glassMat.emissiveIntensity = 0.08 + snap.windowGlow * 0.42;
+
+        bulbMat.emissiveIntensity = 0.12 + snap.lampIntensity * 2.1;
+        lampPoolMat.opacity = snap.lampIntensity * 0.28;
+        lampPools.visible = snap.lampIntensity > 0.04;
+
+        // 5) Update Tree Canopy Wind Sway + Water Shader + Living Scene
+        if (canopyMat.userData.shader) {
+          canopyMat.userData.shader.uniforms.uWindTime.value = elapsedSec;
+          canopyMat.userData.shader.uniforms.uWindStrength.value =
+            seasonState.windStrength + weatherState.windBoost;
+        }
+        waterShader.update(
+          elapsedSec,
+          snap.horizonColor,
+          snap.zenithColor,
+          snap.sunDir,
+          snap.sunColor,
+          weatherState.rainWeight,
+        );
+        livingScene.update(dt, elapsedSec, env.livingScene && !reducedMotion, snap.nightFactor);
+
+        // 6) Camera Presets & Orbit Damping
         let animating = false;
         if (presetTargetRef.current.active) {
           const factor = 6.5;
@@ -1964,7 +2426,7 @@ export function Campus3DScene({
           }
         }
 
-        if (autoRotateRef.current && !presetTargetRef.current.active) {
+        if (autoRotateRef.current && !presetTargetRef.current.active && !env.lockAngle) {
           controls.autoRotate = true;
           controls.autoRotateSpeed = 0.65;
           animating = true;
@@ -1985,11 +2447,37 @@ export function Campus3DScene({
           onAzimuthChangeRef.current?.(azDeg);
         }
 
-        renderer.render(scene, camera);
+        const timeSettling = Math.abs(targetHours - skySystem.getCurrentTimeHours()) > 0.015;
+        const continuousEnv =
+          !reducedMotion &&
+          (env.livingScene ||
+            env.liveTime ||
+            weatherState.isAnimating ||
+            seasonState.isAnimating ||
+            timeSettling ||
+            !isSoftwareGl);
+
+        // Render via UnrealBloomPass composer during twilight/night when GPU allows; direct render otherwise
+        const useBloom =
+          Boolean(composer && bloomPass) &&
+          !isSoftwareGl &&
+          !lowQualityMode &&
+          snap.bloomStrength > 0.08;
+        if (useBloom && composer && bloomPass) {
+          bloomPass.strength = snap.bloomStrength;
+          composer.render();
+        } else {
+          renderer.render(scene, camera);
+        }
+
+        if (!firstFrameNotified) {
+          firstFrameNotified = true;
+          setSceneReady(true);
+        }
 
         const done = () => {
           renderBusy = false;
-          if (renderDirty || animating || dampingChanged) {
+          if (renderDirty || animating || dampingChanged || continuousEnv) {
             requestRender();
           }
         };
@@ -2088,6 +2576,8 @@ export function Campus3DScene({
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
+        composer?.setSize(w, h);
+        bloomPass?.resolution.set(Math.floor(w * 0.5), Math.floor(h * 0.5));
         requestRender();
       }
     });
@@ -2101,6 +2591,7 @@ export function Campus3DScene({
 
     return () => {
       if (controlsApiRef) controlsApiRef.current = null;
+      syncEnvRef.current = null;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       ro.disconnect();
@@ -2110,6 +2601,19 @@ export function Campus3DScene({
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('click', onClick);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      skySystem.dispose();
+      seasonSystem.dispose();
+      weatherSystem.dispose();
+      waterShader.dispose();
+      livingScene.dispose();
+      composer?.dispose();
+      bloomPass?.dispose();
+      outputPass?.dispose();
+      extraEdgeGeos.forEach((g) => g.dispose());
+      stylizedEdgeMat.dispose();
+      lampPoolGeo.dispose();
+      lampPoolMat.dispose();
+      lampPoolTex.dispose();
       sprites.forEach((s) => {
         s.tex.dispose();
         s.sprite.material.dispose();
@@ -2142,6 +2646,9 @@ export function Campus3DScene({
       heritageTex.dispose();
       modernTex.dispose();
       hostelTex.dispose();
+      heritageEmissiveTex.dispose();
+      modernEmissiveTex.dispose();
+      hostelEmissiveTex.dispose();
       bballTex.dispose();
       vballTex.dispose();
       renderer.dispose();
@@ -2169,7 +2676,19 @@ export function Campus3DScene({
         compact ? 'h-[390px] sm:h-[450px] rounded-2xl border border-white/10' : 'h-full'
       }`}
     >
-      <div ref={mountRef} className="w-full h-full" />
+      <div ref={mountRef} className="w-full h-full touch-none" />
+
+      {!sceneReady && (
+        <div
+          className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center transition-opacity duration-300"
+          style={{ backgroundColor: 'rgba(11, 22, 44, 0.9)' }}
+        >
+          <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-2xl border border-white/15 bg-[#0B162C] text-xs font-medium text-slate-100 shadow-2xl">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span>Generating MITS 3D campus...</span>
+          </div>
+        </div>
+      )}
 
       {!hideTopHint && (
         <div
