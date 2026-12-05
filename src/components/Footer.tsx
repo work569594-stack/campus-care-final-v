@@ -1,8 +1,11 @@
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { MitsLogo } from '@/src/components/MitsLogo';
+import { useSmoothScroll } from '@/src/context/LenisContext';
 
 export function Footer() {
   const location = useLocation();
+  const navigate = useNavigate();
+  const { scrollTo } = useSmoothScroll();
 
   return (
     <footer className="border-t border-white/[0.08] bg-[#05070D]/90 mt-20">
@@ -43,7 +46,10 @@ export function Footer() {
             onClick={(e) => {
               if (location.pathname === '/') {
                 e.preventDefault();
-                document.getElementById('developers')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                scrollTo('#developers', { offset: -84, duration: 1.1 });
+                if (location.hash !== '#developers') {
+                  navigate('/#developers');
+                }
               }
             }}
             className="hover:text-white transition-colors"

@@ -19,6 +19,7 @@ import { openComplaintBox } from '@/src/components/ComplaintBoxWidget';
 import { MitsLogo } from '@/src/components/MitsLogo';
 import { StatusBadge, UrgencyBadge } from '@/src/components/StatusBadge';
 import { useAuth } from '@/src/context/AuthContext';
+import { useSmoothScroll } from '@/src/context/LenisContext';
 import { useToast } from '@/src/context/ToastContext';
 import { getIssueByTicket, getMyIssues, subscribeToIssues } from '@/src/lib/data';
 import type { Issue, IssueStatus, TicketLookupResult } from '@/src/types/campus';
@@ -55,6 +56,7 @@ export function TrackPage() {
   const initialTicket = searchParams.get('ticket') ?? '';
 
   const { user } = useAuth();
+  const { scrollTo } = useSmoothScroll();
   const { pushToast } = useToast();
 
   const [ticketQuery, setTicketQuery] = useState(initialTicket);
@@ -576,14 +578,17 @@ export function TrackPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {myIssues.map((issue) => (
-              <button
+            {myIssues.map((issue, idx) => (
+              <motion.button
                 key={issue.id}
                 type="button"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.28, delay: Math.min(idx * 0.04, 0.25), ease: [0.16, 1, 0.3, 1] }}
                 onClick={() => {
                   setTicketQuery(issue.ticket_id);
                   void performLookup(issue.ticket_id);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                  scrollTo(0, { duration: 0.7 });
                 }}
                 className={`glass-card glass-card-hover rounded-2xl p-5 text-left space-y-3 border ${
                   lookupResult?.issue.id === issue.id
@@ -632,7 +637,7 @@ export function TrackPage() {
                     </span>
                   </div>
                 )}
-              </button>
+              </motion.button>
             ))}
           </div>
         )}

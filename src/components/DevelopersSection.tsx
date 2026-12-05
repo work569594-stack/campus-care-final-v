@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { Award, GraduationCap, Mail, UserRound } from 'lucide-react';
+import { ScrollReveal } from '@/src/components/motion/RevealPrimitives';
 import {
   DEVELOPER_TEAM,
   FACULTY_MENTOR,
@@ -26,12 +27,12 @@ function DeveloperProfileCard({
 
   return (
     <motion.article
-      initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 24 }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, amount: 0.2 }}
       transition={{
-        duration: 0.35,
-        delay: index * 0.08,
+        duration: 0.55,
+        delay: index * 0.1,
         ease: [0.16, 1, 0.3, 1],
       }}
       className="group glass-card glass-card-hover rounded-2xl p-6 sm:p-7 flex flex-col sm:flex-row gap-6 items-start sm:items-stretch"
@@ -46,7 +47,7 @@ function DeveloperProfileCard({
               referrerPolicy="no-referrer"
               loading="lazy"
               onError={() => setImgFailed(true)}
-              className={`w-full h-full object-cover ${member.photoPosition} transition-transform duration-300 ease-out group-hover:scale-[1.03]`}
+              className={`w-full h-full object-cover ${member.photoPosition} transition-transform duration-500 ease-out group-hover:scale-[1.04]`}
             />
             <div
               className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#05070D]/45 via-transparent to-transparent"
@@ -114,14 +115,14 @@ export function DevelopersSection() {
       className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8 scroll-mt-24"
     >
       {/* Section Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+      <ScrollReveal variant="fade-up" className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div className="space-y-2 max-w-2xl">
-          <p className="text-xs font-medium tracking-wide text-cyan-300">
+          <p className="text-xs font-medium tracking-wide text-cyan-300 uppercase">
             {PROJECT_CREDITS.program}
           </p>
           <h2
             id="developers-heading"
-            className="font-display text-2xl sm:text-3xl font-semibold text-white"
+            className="font-display text-2xl sm:text-4xl font-semibold text-white tracking-tight"
           >
             Developers &amp; Academic Mentorship
           </h2>
@@ -132,7 +133,7 @@ export function DevelopersSection() {
         <p className="text-xs text-slate-400 font-medium shrink-0">
           {PROJECT_CREDITS.institution}
         </p>
-      </div>
+      </ScrollReveal>
 
       {/* Two Developer Profile Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -143,11 +144,11 @@ export function DevelopersSection() {
 
       {/* Separate Distinguished Faculty Mentor Card */}
       <motion.article
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 24 }}
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true, amount: 0.2 }}
         transition={{
-          duration: 0.35,
+          duration: 0.55,
           delay: 0.14,
           ease: [0.16, 1, 0.3, 1],
         }}

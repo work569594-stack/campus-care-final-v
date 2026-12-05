@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Area,
   AreaChart,
@@ -546,7 +547,7 @@ export function AdminDashboardPage() {
               tone: 'text-emerald-300',
             },
           ].map((kpi) => (
-            <div key={kpi.label} className="glass-card rounded-2xl p-5 flex items-center justify-between gap-3">
+            <div key={kpi.label} className="glass-card glass-card-hover rounded-2xl p-5 flex items-center justify-between gap-3">
               <div>
                 <p className="text-xs text-slate-400">{kpi.label}</p>
                 <p className={`font-mono-tabular text-2xl font-bold mt-1 ${kpi.tone}`}>
@@ -1186,9 +1187,23 @@ export function AdminDashboardPage() {
       </div>
 
       {/* Slide-over Issue Detail Drawer */}
+      <AnimatePresence>
       {selectedIssue && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/60">
-          <div className="w-full max-w-md bg-[#090E1A] border-l border-white/10 h-full overflow-y-auto p-6 space-y-5 shadow-2xl">
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs"
+        >
+          <motion.div
+            data-lenis-prevent
+            initial={{ x: 40, opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: 40, opacity: 0 }}
+            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+            className="w-full max-w-md bg-[#090E1A] border-l border-white/10 h-full overflow-y-auto p-6 space-y-5 shadow-2xl"
+          >
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="font-mono-tabular text-xs font-semibold text-cyan-300">
@@ -1411,9 +1426,10 @@ export function AdminDashboardPage() {
                 ))}
               </div>
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 }

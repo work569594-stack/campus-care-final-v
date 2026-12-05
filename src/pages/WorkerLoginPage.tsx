@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { motion } from 'motion/react';
 import { Eye, EyeOff, HardHat, Loader2, UserCheck, Wrench } from 'lucide-react';
 import { MitsLogo } from '@/src/components/MitsLogo';
 import { useAuth } from '@/src/context/AuthContext';
@@ -121,7 +122,12 @@ export function WorkerLoginPage() {
 
   return (
     <div className="min-h-[82vh] flex items-center justify-center px-4 py-12">
-      <div className="glass-card rounded-2xl p-6 sm:p-8 max-w-md w-full space-y-6 border border-cyan-500/20 shadow-2xl">
+      <motion.div
+        initial={{ opacity: 0, y: 16, scale: 0.985 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
+        className="glass-card rounded-2xl p-6 sm:p-8 max-w-md w-full space-y-6 border border-cyan-500/20 shadow-2xl"
+      >
         <div className="text-center space-y-3">
           <div className="flex justify-center">
             <MitsLogo size={48} />
@@ -316,7 +322,7 @@ export function WorkerLoginPage() {
             Admin Console
           </Link>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 }

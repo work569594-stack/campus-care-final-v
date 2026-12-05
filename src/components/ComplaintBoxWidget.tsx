@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -190,18 +191,31 @@ export function ComplaintBoxWidget() {
 
   return (
     <div className="fixed bottom-5 left-5 z-40">
-      {!open ? (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          aria-label="Open Student Complaint Box"
-          className="px-4 py-3 rounded-2xl glass-card border border-amber-400/35 hover:border-cyan-400/50 text-white shadow-2xl flex items-center gap-2.5 transition-transform hover:scale-[1.02]"
-        >
-          <MessageSquareWarning className="w-4 h-4 text-amber-300" />
-          <span className="text-xs font-semibold">Complaint Box</span>
-        </button>
-      ) : (
-        <div className="w-[calc(100vw-2.5rem)] sm:w-[400px] max-h-[82vh] flex flex-col glass-card rounded-2xl border border-white/15 shadow-2xl overflow-hidden bg-[#090E1A]/95">
+      <AnimatePresence mode="wait">
+        {!open ? (
+          <motion.button
+            key="cmp-trigger"
+            type="button"
+            initial={{ opacity: 0, scale: 0.92, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.92, y: 8 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            onClick={() => setOpen(true)}
+            aria-label="Open Student Complaint Box"
+            className="px-4 py-3 rounded-2xl glass-card border border-amber-400/35 hover:border-cyan-400/50 text-white shadow-2xl flex items-center gap-2.5 transition-transform hover:scale-[1.02]"
+          >
+            <MessageSquareWarning className="w-4 h-4 text-amber-300" />
+            <span className="text-xs font-semibold">Complaint Box</span>
+          </motion.button>
+        ) : (
+          <motion.div
+            key="cmp-panel"
+            initial={{ opacity: 0, scale: 0.95, y: 16 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: 12 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            className="w-[calc(100vw-2.5rem)] sm:w-[400px] max-h-[82vh] flex flex-col glass-card rounded-2xl border border-white/15 shadow-2xl overflow-hidden bg-[#090E1A]/95 origin-bottom-left"
+          >
           {/* Header */}
           <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between bg-[#070B14]">
             <div className="flex items-center gap-2">
@@ -252,7 +266,7 @@ export function ComplaintBoxWidget() {
           </div>
 
           {/* Body */}
-          <div className="p-4 overflow-y-auto space-y-4">
+          <div data-lenis-prevent className="p-4 overflow-y-auto space-y-4">
             {!user ? (
               <div className="rounded-xl bg-white/[0.03] border border-white/10 p-4 text-center space-y-3">
                 <AlertCircle className="w-6 h-6 text-cyan-300 mx-auto" />
@@ -468,8 +482,9 @@ export function ComplaintBoxWidget() {
               </div>
             )}
           </div>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 }

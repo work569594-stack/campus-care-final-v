@@ -1,12 +1,14 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { ComplaintBoxWidget } from '@/src/components/ComplaintBoxWidget';
 import { CustomCursor } from '@/src/components/CustomCursor';
 import { Footer } from '@/src/components/Footer';
 import { Navbar } from '@/src/components/Navbar';
 import { ProtectedRoute } from '@/src/components/ProtectedRoute';
 import { SupabaseBanner } from '@/src/components/SupabaseBanner';
+import { ScrollProgressBar } from '@/src/components/motion/ScrollProgressBar';
 import { AuthProvider } from '@/src/context/AuthContext';
+import { LenisProvider, useSmoothScroll } from '@/src/context/LenisContext';
 import { SoundProvider } from '@/src/context/SoundContext';
 import { ToastProvider } from '@/src/context/ToastContext';
 import { AdminDashboardPage } from '@/src/pages/AdminDashboardPage';
@@ -21,12 +23,14 @@ import { WorkerLoginPage } from '@/src/pages/WorkerLoginPage';
 
 function AnimatedRoutes() {
   const location = useLocation();
+  const { refreshScroll } = useSmoothScroll();
   const isAdminRoute = location.pathname.startsWith('/admin') && location.pathname !== '/admin/login';
   const isWorkerRoute = location.pathname.startsWith('/worker') && location.pathname !== '/worker/login';
   const is3DRoute = location.pathname === '/campus-3d';
 
   return (
     <div className="min-h-screen flex flex-col bg-[#05070D] bg-campus-aurora bg-campus-grid">
+      <ScrollProgressBar />
       <Navbar />
       <SupabaseBanner />
 
@@ -34,10 +38,13 @@ function AnimatedRoutes() {
         <AnimatePresence mode="wait">
           <motion.div
             key={location.pathname}
-            initial={{ opacity: 0, filter: 'blur(4px)' }}
-            animate={{ opacity: 1, filter: 'blur(0px)' }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            initial={is3DRoute ? { opacity: 0 } : { opacity: 0, y: 8, filter: 'blur(4px)' }}
+            animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+            exit={is3DRoute ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+            onAnimationComplete={() => {
+              refreshScroll();
+            }}
           >
             <Routes location={location}>
               <Route path="/" element={<LandingPage />} />
@@ -84,15 +91,19 @@ function AnimatedRoutes() {
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <SoundProvider>
-        <ToastProvider>
-          <AuthProvider>
-            <CustomCursor />
-            <AnimatedRoutes />
-          </AuthProvider>
-        </ToastProvider>
-      </SoundProvider>
-    </BrowserRouter>
+    <MotionConfig reducedMotion="user">
+      <BrowserRouter>
+        <LenisProvider>
+          <SoundProvider>
+            <ToastProvider>
+              <AuthProvider>
+                <CustomCursor />
+                <AnimatedRoutes />
+              </AuthProvider>
+            </ToastProvider>
+          </SoundProvider>
+        </LenisProvider>
+      </BrowserRouter>
+    </MotionConfig>
   );
 }

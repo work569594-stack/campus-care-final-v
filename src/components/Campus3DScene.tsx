@@ -71,6 +71,7 @@ interface Campus3DSceneProps {
   daylightMode?: boolean;
   environment?: CampusEnvironmentState;
   controlsApiRef?: MutableRefObject<Campus3DControlApi | null>;
+  scrollProgressRef?: MutableRefObject<number>;
   onAzimuthChange?: (degrees: number) => void;
   onHoverChange?: (text: string | null) => void;
   onSelectBuilding?: (selection: CampusBuildingSelection) => void;
@@ -635,6 +636,7 @@ export function Campus3DScene({
   daylightMode: controlledDaylight,
   environment: controlledEnvironment,
   controlsApiRef,
+  scrollProgressRef,
   onAzimuthChange,
   onHoverChange,
   onSelectBuilding,
@@ -648,6 +650,9 @@ export function Campus3DScene({
     active: false,
   });
   const requestRenderRef = useRef<(() => void) | null>(null);
+  const userInteractedRef = useRef(false);
+  const scrollProgressPropRef = useRef(scrollProgressRef);
+  scrollProgressPropRef.current = scrollProgressRef;
   const onSelectRef = useRef(onSelectBuilding);
   onSelectRef.current = onSelectBuilding;
   const onSelectIssueRef = useRef(onSelectIssue);
@@ -836,6 +841,7 @@ export function Campus3DScene({
     controls.maxPolarAngle = Math.PI / 2 - 0.08;
     controls.minDistance = 12;
     controls.maxDistance = 160;
+    controls.enableZoom = !compact;
     controls.screenSpacePanning = false;
     controls.touches = {
       ONE: THREE.TOUCH.PAN,
@@ -2426,6 +2432,21 @@ export function Campus3DScene({
           }
         }
 
+        if (compact && !userInteractedRef.current && !presetTargetRef.current.active && !autoRotateRef.current && scrollProgressPropRef.current && !reducedMotion) {
+          const p = THREE.MathUtils.clamp(scrollProgressPropRef.current.current, 0, 1);
+          const angleOffset = p * 0.42;
+          const baseDx = OVERVIEW_POS[0] - OVERVIEW_TARGET[0];
+          const baseDz = OVERVIEW_POS[2] - OVERVIEW_TARGET[2];
+          const cosA = Math.cos(angleOffset);
+          const sinA = Math.sin(angleOffset);
+          const targetCamX = OVERVIEW_TARGET[0] + baseDx * cosA - baseDz * sinA;
+          const targetCamZ = OVERVIEW_TARGET[2] + baseDx * sinA + baseDz * cosA;
+          const targetCamY = OVERVIEW_POS[1] - p * 12;
+          camera.position.x = THREE.MathUtils.damp(camera.position.x, targetCamX, 5.5, dt);
+          camera.position.y = THREE.MathUtils.damp(camera.position.y, targetCamY, 5.5, dt);
+          camera.position.z = THREE.MathUtils.damp(camera.position.z, targetCamZ, 5.5, dt);
+        }
+
         if (autoRotateRef.current && !presetTargetRef.current.active && !env.lockAngle) {
           controls.autoRotate = true;
           controls.autoRotateSpeed = 0.65;
@@ -2490,6 +2511,7 @@ export function Campus3DScene({
     requestRender();
 
     const onControlStart = () => {
+      userInteractedRef.current = true;
       presetTargetRef.current.active = false;
     };
     const onControlChange = () => requestRender();
@@ -2589,7 +2611,17 @@ export function Campus3DScene({
     };
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
+    const onWindowScroll = () => {
+      if (compact && !userInteractedRef.current) {
+        requestRender();
+      }
+    };
+    if (compact) {
+      window.addEventListener('scroll', onWindowScroll, { passive: true });
+    }
+
     return () => {
+      if (compact) window.removeEventListener('scroll', onWindowScroll);
       if (controlsApiRef) controlsApiRef.current = null;
       syncEnvRef.current = null;
       cancelAnimationFrame(frameId);
@@ -2672,11 +2704,12 @@ export function Campus3DScene({
 
   return (
     <div
+      data-lenis-prevent={!compact ? true : undefined}
       className={`relative w-full overflow-hidden bg-[#05070D] ${
         compact ? 'h-[390px] sm:h-[450px] rounded-2xl border border-white/10' : 'h-full'
       }`}
     >
-      <div ref={mountRef} className="w-full h-full touch-none" />
+      <div ref={mountRef} className={`w-full h-full ${compact ? '' : 'touch-none'}`} />
 
       {!sceneReady && (
         <div

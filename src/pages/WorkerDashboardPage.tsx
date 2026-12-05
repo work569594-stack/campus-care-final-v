@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   CalendarClock,
   CheckCheck,
@@ -245,13 +246,19 @@ export function WorkerDashboardPage() {
           { label: 'Work in Progress', value: counts.inProgress, tone: 'text-sky-300' },
           { label: 'Awaiting Verification', value: counts.completed, tone: 'text-indigo-300' },
           { label: 'Verified Resolved', value: counts.resolved, tone: 'text-emerald-300' },
-        ].map((kpi) => (
-          <div key={kpi.label} className="glass-card rounded-2xl p-4 sm:p-5">
+        ].map((kpi, idx) => (
+          <motion.div
+            key={kpi.label}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.28, delay: idx * 0.05, ease: [0.16, 1, 0.3, 1] }}
+            className="glass-card glass-card-hover rounded-2xl p-4 sm:p-5"
+          >
             <p className="text-xs text-slate-400">{kpi.label}</p>
             <p className={`font-mono-tabular text-2xl font-bold mt-1 ${kpi.tone}`}>
               {loading ? '—' : kpi.value}
             </p>
-          </div>
+          </motion.div>
         ))}
       </div>
 
@@ -363,8 +370,16 @@ export function WorkerDashboardPage() {
           </div>
 
           {/* Detail & Status Update Panel */}
+          <AnimatePresence mode="wait">
           {selectedIssue && (
-            <div className="lg:col-span-5 glass-card rounded-2xl p-5 sm:p-6 space-y-5 sticky top-20 border border-white/12">
+            <motion.div
+              key={selectedIssue.id}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="lg:col-span-5 glass-card rounded-2xl p-5 sm:p-6 space-y-5 sticky top-20 border border-white/12"
+            >
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono-tabular text-xs font-semibold text-cyan-300">
@@ -572,8 +587,9 @@ export function WorkerDashboardPage() {
                   </div>
                 </div>
               )}
-            </div>
+            </motion.div>
           )}
+          </AnimatePresence>
         </div>
       )}
     </div>

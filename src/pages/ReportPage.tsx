@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import confetti from 'canvas-confetti';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -17,6 +18,7 @@ import { FloorPlanSVG } from '@/src/components/FloorPlanSVG';
 import { MitsLogo } from '@/src/components/MitsLogo';
 import { StatusBadge, UrgencyBadge } from '@/src/components/StatusBadge';
 import { useAuth } from '@/src/context/AuthContext';
+import { useSmoothScroll } from '@/src/context/LenisContext';
 import { useSound } from '@/src/context/SoundContext';
 import { useToast } from '@/src/context/ToastContext';
 import { BUILDINGS, CAMPUS_ROOMS, getCategoriesForRoomType, getRoomById } from '@/src/lib/campus';
@@ -45,6 +47,7 @@ export function ReportPage() {
   const initialCatParam = (searchParams.get('category') as IssueCategory | null) ?? null;
 
   const { refreshProfile } = useAuth();
+  const { scrollTo } = useSmoothScroll();
   const { play } = useSound();
   const { pushToast } = useToast();
 
@@ -180,12 +183,14 @@ export function ReportPage() {
     }
     play('stepNext');
     setStep((s) => Math.min(4, s + 1));
+    scrollTo(0, { duration: 0.45 });
   };
 
   const goBack = () => {
     setFieldError(null);
     play('stepBack');
     setStep((s) => Math.max(1, s - 1));
+    scrollTo(0, { duration: 0.45 });
   };
 
   const handleSubmit = async () => {
@@ -255,7 +260,12 @@ export function ReportPage() {
 
   if (createdTicket) {
     return (
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-14">
+      <motion.div
+        initial={{ opacity: 0, y: 16, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+        className="max-w-2xl mx-auto px-4 sm:px-6 py-14"
+      >
         <div className="glass-card rounded-2xl p-8 text-center space-y-6 border border-cyan-500/25">
           <div className="flex items-center justify-center gap-3">
             <MitsLogo size={40} />
@@ -306,7 +316,7 @@ export function ReportPage() {
             </button>
           </div>
         </div>
-      </div>
+      </motion.div>
     );
   }
 
@@ -334,33 +344,41 @@ export function ReportPage() {
       </div>
 
       {/* Stepper */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        {STEP_TITLES.map((label, idx) => {
-          const num = idx + 1;
-          const active = step === num;
-          const completed = step > num;
-          return (
-            <button
-              key={label}
-              type="button"
-              onClick={() => {
-                if (num < step) {
-                  play('stepBack');
-                  setStep(num);
-                }
-              }}
-              className={`px-3.5 py-2.5 rounded-xl text-xs font-medium text-left border transition-colors ${
-                active
-                  ? 'bg-cyan-500/15 border-cyan-400/45 text-white'
-                  : completed
-                    ? 'bg-white/[0.04] border-white/15 text-emerald-300 cursor-pointer'
-                    : 'bg-white/[0.02] border-white/[0.06] text-slate-500 cursor-default'
-              }`}
-            >
-              {label}
-            </button>
-          );
-        })}
+      <div className="space-y-2.5">
+        <div className="h-1 w-full rounded-full bg-white/[0.06] overflow-hidden">
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-violet-500 transition-all duration-300"
+            style={{ width: `${(step / STEP_TITLES.length) * 100}%` }}
+          />
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {STEP_TITLES.map((label, idx) => {
+            const num = idx + 1;
+            const active = step === num;
+            const completed = step > num;
+            return (
+              <button
+                key={label}
+                type="button"
+                onClick={() => {
+                  if (num < step) {
+                    play('stepBack');
+                    setStep(num);
+                  }
+                }}
+                className={`px-3.5 py-2.5 rounded-xl text-xs font-medium text-left border transition-colors ${
+                  active
+                    ? 'bg-cyan-500/15 border-cyan-400/45 text-white'
+                    : completed
+                      ? 'bg-white/[0.04] border-white/15 text-emerald-300 cursor-pointer'
+                      : 'bg-white/[0.02] border-white/[0.06] text-slate-500 cursor-default'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {fieldError && (
@@ -373,9 +391,17 @@ export function ReportPage() {
         </div>
       )}
 
+      <AnimatePresence mode="wait">
       {/* Step 1: Location */}
       {step === 1 && (
-        <div className="space-y-6">
+        <motion.div
+          key="step-1"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -8 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          className="space-y-6"
+        >
           <div className="glass-card rounded-2xl p-4 sm:p-5 space-y-5">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
@@ -434,7 +460,7 @@ export function ReportPage() {
               </div>
             </div>
 
-            <div className="max-h-52 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pr-1">
+            <div data-lenis-prevent className="max-h-52 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pr-1">
               {filteredRooms.map((r) => {
                 const isSelected = r.id === selectedRoomId;
                 return (
@@ -477,12 +503,19 @@ export function ReportPage() {
               onSelectRoom={(room) => setSelectedRoomId(room.id)}
             />
           </div>
-        </div>
+        </motion.div>
       )}
 
       {/* Step 2: Category */}
       {step === 2 && (
-        <div className="glass-card rounded-2xl p-6 space-y-5">
+        <motion.div
+          key="step-2"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -8 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          className="glass-card rounded-2xl p-6 space-y-5"
+        >
           <div>
             <h2 className="font-display text-xl font-semibold text-white">
               What needs attention in {selectedRoom?.name ?? selectedRoomId}?
@@ -512,12 +545,19 @@ export function ReportPage() {
               );
             })}
           </div>
-        </div>
+        </motion.div>
       )}
 
       {/* Step 3: Details, Urgency & Photos */}
       {step === 3 && (
-        <div className="glass-card rounded-2xl p-6 space-y-6">
+        <motion.div
+          key="step-3"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -8 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          className="glass-card rounded-2xl p-6 space-y-6"
+        >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="space-y-4">
               <div>
@@ -656,12 +696,19 @@ export function ReportPage() {
               )}
             </div>
           </div>
-        </div>
+        </motion.div>
       )}
 
       {/* Step 4: Review & Submit */}
       {step === 4 && (
-        <div className="glass-card rounded-2xl p-6 space-y-5">
+        <motion.div
+          key="step-4"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -8 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          className="glass-card rounded-2xl p-6 space-y-5"
+        >
           <h2 className="font-display text-xl font-semibold text-white">Review your report</h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
@@ -699,8 +746,9 @@ export function ReportPage() {
               ))}
             </div>
           )}
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Bottom validation alert so errors are visible without scrolling */}
       {fieldError && (
