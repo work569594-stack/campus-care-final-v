@@ -354,3 +354,354 @@ export function subscribeToIssues(onChange: () => void): () => void {
     source.close();
   };
 }
+
+// ---------------------------------------------------------------------------
+// Institutional Platform API Helpers
+// ---------------------------------------------------------------------------
+
+import type {
+  AccountStatus,
+  AdminUserRecord,
+  Announcement,
+  AnnouncementAudience,
+  AnnouncementCategory,
+  AppRole,
+  AuditLogEntry,
+  DemoRole,
+  DemoSnapshot,
+  Department,
+  GoogleAuthStatus,
+  NotificationItem,
+  PlatformSettings,
+  RegistrationRequest,
+  RegistrationStatus,
+} from '@/src/types/campus';
+
+export async function getDepartments(): Promise<Department[]> {
+  return apiFetch<Department[]>('/api/departments');
+}
+
+export async function getPublicSettings(): Promise<{
+  support_email: string;
+  campus_notice_banner: string;
+  allow_public_demo: boolean;
+  require_registration_approval: boolean;
+}> {
+  return apiFetch('/api/settings/public');
+}
+
+export async function getGoogleAuthStatus(): Promise<GoogleAuthStatus> {
+  return apiFetch<GoogleAuthStatus>('/api/auth/google/status');
+}
+
+export async function getAnnouncements(): Promise<Announcement[]> {
+  return apiFetch<Announcement[]>('/api/announcements');
+}
+
+export async function getNotifications(): Promise<NotificationItem[]> {
+  try {
+    return await apiFetch<NotificationItem[]>('/api/notifications');
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) return [];
+    throw err;
+  }
+}
+
+export async function markNotificationAsRead(id: string): Promise<void> {
+  await apiFetch(`/api/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH' });
+}
+
+export async function markAllNotificationsAsRead(): Promise<void> {
+  await apiFetch('/api/notifications/read-all', { method: 'POST' });
+}
+
+export async function getFacultyOverview(): Promise<{
+  assigned_count: number;
+  open_count: number;
+  in_progress_count: number;
+  resolved_count: number;
+  pending_requests_count: number;
+  announcements_count: number;
+}> {
+  return apiFetch('/api/faculty/overview');
+}
+
+export async function getFacultyIssues(): Promise<Issue[]> {
+  return apiFetch<Issue[]>('/api/faculty/issues');
+}
+
+export async function updateFacultyIssueStatus(
+  issueId: string,
+  status: 'acknowledged' | 'in_progress',
+  note?: string,
+): Promise<Issue> {
+  return apiFetch<Issue>(`/api/faculty/issues/${encodeURIComponent(issueId)}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, note: note?.trim() || undefined }),
+  });
+}
+
+export async function getFacultyRequests(): Promise<RegistrationRequest[]> {
+  return apiFetch<RegistrationRequest[]>('/api/faculty/requests');
+}
+
+export async function getAdminOverview(): Promise<{
+  pendingRegistrations: number;
+  totalUsers: number;
+  facultyCount: number;
+  studentCount: number;
+  announcementsCount: number;
+  recentAuditCount: number;
+}> {
+  return apiFetch('/api/admin/overview');
+}
+
+export async function getAdminRegistrations(
+  status: RegistrationStatus | 'all' = 'all',
+): Promise<RegistrationRequest[]> {
+  const qs = status !== 'all' ? `?status=${encodeURIComponent(status)}` : '';
+  return apiFetch<RegistrationRequest[]>(`/api/admin/registrations${qs}`);
+}
+
+export async function reviewAdminRegistration(
+  id: string,
+  payload: { decision: 'APPROVED' | 'REJECTED'; admin_note?: string; grant_role?: 'student' | 'faculty' },
+): Promise<RegistrationRequest> {
+  return apiFetch<RegistrationRequest>(`/api/admin/registrations/${encodeURIComponent(id)}/review`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getAdminUsers(): Promise<AdminUserRecord[]> {
+  return apiFetch<AdminUserRecord[]>('/api/admin/users');
+}
+
+export async function getAdminFacultyDirectory(): Promise<
+  Array<{ id: string; full_name: string; email: string; department_name: string | null }>
+> {
+  return apiFetch('/api/admin/faculty-directory');
+}
+
+export async function updateAdminUser(
+  userId: string,
+  payload: {
+    roles?: AppRole[];
+    account_status?: AccountStatus;
+    department_id?: string | null;
+    designation?: string | null;
+  },
+): Promise<AdminUserRecord> {
+  return apiFetch<AdminUserRecord>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function assignIssueFaculty(
+  issueId: string,
+  facultyUserId: string | null,
+): Promise<Issue> {
+  return apiFetch<Issue>(`/api/admin/issues/${encodeURIComponent(issueId)}/faculty`, {
+    method: 'PATCH',
+    body: JSON.stringify({ facultyUserId }),
+  });
+}
+
+export async function createAdminAnnouncement(payload: {
+  title: string;
+  body: string;
+  category: AnnouncementCategory;
+  audience: AnnouncementAudience;
+  pinned?: boolean;
+  department_id?: string | null;
+  expires_at?: string | null;
+}): Promise<Announcement> {
+  return apiFetch<Announcement>('/api/admin/announcements', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminAnnouncement(
+  id: string,
+  payload: Partial<{
+    title: string;
+    body: string;
+    category: AnnouncementCategory;
+    audience: AnnouncementAudience;
+    pinned: boolean;
+    department_id: string | null;
+    expires_at: string | null;
+  }>,
+): Promise<Announcement> {
+  return apiFetch<Announcement>(`/api/admin/announcements/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteAdminAnnouncement(id: string): Promise<void> {
+  await apiFetch(`/api/admin/announcements/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function getAdminAuditLogs(limit = 120): Promise<AuditLogEntry[]> {
+  return apiFetch<AuditLogEntry[]>(`/api/admin/audit-logs?limit=${limit}`);
+}
+
+export async function getAdminSettings(): Promise<PlatformSettings> {
+  return apiFetch<PlatformSettings>('/api/admin/settings');
+}
+
+export async function updateAdminSettings(
+  patch: Partial<PlatformSettings>,
+): Promise<PlatformSettings> {
+  return apiFetch<PlatformSettings>('/api/admin/settings', {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function getDemoSnapshotData(role: DemoRole): Promise<DemoSnapshot> {
+  return apiFetch<DemoSnapshot>(`/api/demo/${encodeURIComponent(role)}`);
+}
+
+// ---------------------------------------------------------------------------
+// Campus Location Hierarchy API Helpers (Public & Admin CRUD)
+// ---------------------------------------------------------------------------
+
+import type {
+  BuildingCategory,
+  CampusBuilding,
+  CampusFloor,
+  FloorCode,
+  LocationDirectory,
+  RoomStatusLookup,
+  RoomType,
+} from '@/src/types/campus';
+
+export async function getLocationDirectory(): Promise<LocationDirectory> {
+  return apiFetch<LocationDirectory>('/api/locations');
+}
+
+export async function lookupRoomStatus(roomId: string): Promise<RoomStatusLookup | null> {
+  try {
+    return await apiFetch<RoomStatusLookup>(`/api/locations/rooms/${encodeURIComponent(roomId)}`);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function getAdminLocationDirectory(): Promise<LocationDirectory> {
+  return apiFetch<LocationDirectory>('/api/admin/locations');
+}
+
+export async function createAdminBuilding(payload: {
+  id: string;
+  name: string;
+  code: string;
+  description?: string | null;
+  category: BuildingCategory;
+  model_key?: string | null;
+  facilities?: string[];
+  sort_order?: number;
+  is_active?: boolean;
+}): Promise<CampusBuilding> {
+  return apiFetch<CampusBuilding>('/api/admin/buildings', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminBuilding(
+  id: string,
+  payload: Partial<{
+    name: string;
+    code: string;
+    description: string | null;
+    category: BuildingCategory;
+    model_key: string | null;
+    facilities: string[];
+    sort_order: number;
+    is_active: boolean;
+  }>,
+): Promise<CampusBuilding> {
+  return apiFetch<CampusBuilding>(`/api/admin/buildings/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createAdminFloor(payload: {
+  id: string;
+  building_id: string;
+  code: FloorCode;
+  label: string;
+  level_order?: number;
+  is_active?: boolean;
+}): Promise<CampusFloor> {
+  return apiFetch<CampusFloor>('/api/admin/floors', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminFloor(
+  id: string,
+  payload: Partial<{
+    code: FloorCode;
+    label: string;
+    level_order: number;
+    is_active: boolean;
+  }>,
+): Promise<CampusFloor> {
+  return apiFetch<CampusFloor>(`/api/admin/floors/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createAdminRoom(payload: {
+  id: string;
+  name: string;
+  type: RoomType;
+  building_id: string;
+  floor_id: string;
+  wing: string;
+  width?: number;
+  depth?: number;
+  description?: string | null;
+  facilities?: string[];
+  is_active?: boolean;
+}): Promise<Room> {
+  return apiFetch<Room>('/api/admin/rooms', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminRoom(
+  id: string,
+  payload: Partial<{
+    name: string;
+    type: RoomType;
+    building_id: string;
+    floor_id: string;
+    wing: string;
+    width: number;
+    depth: number;
+    description: string | null;
+    facilities: string[];
+    is_active: boolean;
+  }>,
+): Promise<Room> {
+  return apiFetch<Room>(`/api/admin/rooms/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+

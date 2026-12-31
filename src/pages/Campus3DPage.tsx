@@ -274,25 +274,25 @@ export function Campus3DPage() {
   };
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] min-h-[600px] bg-[#0B162C] overflow-hidden">
+    <div className="flex h-[calc(100vh-4rem)] min-h-[600px] bg-[#000000] overflow-hidden">
       {/* Left Navigation & MITS Architectural Rail (Desktop) */}
-      <aside className="hidden lg:flex w-60 shrink-0 flex-col justify-between bg-[#0B162C] border-r border-white/10 p-4 select-none">
+      <aside className="hidden lg:flex w-60 shrink-0 flex-col justify-between bg-[#0A0A0A] border-r border-[#FBF3EC]/14 p-4 select-none">
         <div className="space-y-5">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-300">
-              Digital Campus Twin
+            <p className="font-mono-tabular text-[10px] font-medium uppercase tracking-[0.14em] text-[#9A9690]">
+              — Campus Space
             </p>
-            <p className="text-xs text-slate-400 mt-0.5">Report · Track · Resolve</p>
+            <p className="font-grotesque text-xs text-[#C7C2BC] mt-1">Explore · Report · Track</p>
           </div>
 
           <nav className="space-y-1.5" aria-label="Campus Map Actions">
             <button
               type="button"
               onClick={() => setViewMode('3d')}
-              className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-medium shadow-md shadow-blue-900/40"
+              className="w-full flex items-center gap-3 px-3.5 py-2.5 bg-[#FBF3EC] text-[#0A0A0A] font-grotesque text-xs font-semibold"
             >
               <MapPin className="w-4 h-4 shrink-0" />
-              <span>3D Campus Map</span>
+              <span>3D Campus Space</span>
             </button>
 
             <button
@@ -330,12 +330,12 @@ export function Campus3DPage() {
               onClick={() => setHotspotMode((h) => !h)}
               className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium border transition-colors ${
                 hotspotMode
-                  ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+                  ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
                   : 'bg-white/[0.03] text-slate-300 border-white/10 hover:text-white'
               }`}
             >
               <span className="inline-flex items-center gap-2">
-                <Flame className="w-3.5 h-3.5 text-amber-400" />
+                <Flame className="w-3.5 h-3.5 text-amber-300" />
                 Hotspot Rings
               </span>
               <span className="font-mono-tabular text-[10px]">{hotspotMode ? 'ON' : 'OFF'}</span>
@@ -465,7 +465,7 @@ export function Campus3DPage() {
                 searchResults.rooms.length > 0 ||
                 searchResults.issues.length > 0) && (
                 <div
-                  className="absolute left-0 right-0 mt-2 max-h-72 overflow-y-auto rounded-2xl border border-white/15 p-1.5 space-y-1 shadow-2xl z-30"
+                  className="absolute left-0 right-0 mt-2 max-h-72 overflow-y-auto rounded-xl border border-white/15 p-1.5 space-y-1 shadow-2xl z-30"
                   style={{ backgroundColor: 'rgba(11, 22, 44, 0.98)' }}
                 >
                   {searchResults.landmarks.map((lm) => (
@@ -600,7 +600,7 @@ export function Campus3DPage() {
         {/* Bottom-Left Complaint Status Legend Card (Matches reference screenshot) */}
         {viewMode === '3d' && (
           <div
-            className="hidden sm:block absolute bottom-4 left-3.5 z-20 rounded-2xl border border-white/15 p-3.5 shadow-2xl w-52 space-y-2.5"
+            className="hidden sm:block absolute bottom-4 left-3.5 z-20 rounded-xl border border-white/15 p-3.5 shadow-2xl w-52 space-y-2.5"
             style={{ backgroundColor: 'rgba(11, 22, 44, 0.94)' }}
           >
             <div className="flex items-center justify-between gap-2">
@@ -631,7 +631,7 @@ export function Campus3DPage() {
         {/* Right Building Details / Complaint Marker Inspector Card */}
         {viewMode === '3d' && (selectedIssue ? (
           <div
-            className="absolute top-28 sm:top-24 lg:top-16 right-3.5 z-20 max-w-xs sm:max-w-sm w-[calc(100vw-1.75rem)] rounded-2xl border border-blue-400/35 p-4 space-y-3.5 shadow-2xl"
+            className="absolute top-28 sm:top-24 lg:top-16 right-3.5 z-20 max-w-xs sm:max-w-sm w-[calc(100vw-1.75rem)] rounded-xl border border-blue-400/35 p-4 space-y-3.5 shadow-2xl"
             style={{ backgroundColor: 'rgba(11, 22, 44, 0.95)' }}
           >
             <div className="flex items-start justify-between gap-2">
@@ -704,7 +704,7 @@ export function Campus3DPage() {
           </div>
         ) : selected ? (
           <div
-            className="absolute top-28 sm:top-24 lg:top-16 right-3.5 z-20 w-72 sm:w-80 max-w-[calc(100vw-1.75rem)] rounded-2xl border border-white/15 p-4 space-y-3 shadow-2xl max-h-[calc(100%-15rem)] overflow-y-auto"
+            className="absolute top-28 sm:top-24 lg:top-16 right-3.5 z-20 w-72 sm:w-80 max-w-[calc(100vw-1.75rem)] rounded-xl border border-white/15 p-4 space-y-3 shadow-2xl max-h-[calc(100%-15rem)] overflow-y-auto"
             style={{ backgroundColor: 'rgba(11, 22, 44, 0.95)' }}
           >
             <div className="flex items-start justify-between gap-2">
@@ -812,7 +812,11 @@ export function Campus3DPage() {
                   <button
                     key={room.id}
                     type="button"
-                    onClick={() => navigate(`/report?room=${encodeURIComponent(room.id)}`)}
+                    onClick={() =>
+                      navigate(
+                        `/report?room=${encodeURIComponent(room.id)}&building=${encodeURIComponent(room.building_id ?? room.building)}&floor=${encodeURIComponent(room.floor_id ?? room.floor)}`,
+                      )
+                    }
                     className="w-full text-left px-2.5 py-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] flex items-center justify-between gap-2 text-xs group"
                   >
                     <div className="min-w-0">

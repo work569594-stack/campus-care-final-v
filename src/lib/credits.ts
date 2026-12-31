@@ -4,6 +4,8 @@ export interface DeveloperMember {
   role: string;
   enrollment: string;
   email: string;
+  linkedin: string;
+  github?: string;
   photo: string;
   photoPosition: string;
   photoAlt: string;
@@ -38,11 +40,13 @@ export const DEVELOPER_TEAM: DeveloperMember[] = [
     role: 'Lead Creator',
     enrollment: 'BTCS26O1050',
     email: '26cs1ha50@mitsgwl.ac.in',
+    linkedin: 'https://www.linkedin.com/in/harsh-bairagi-51a144417/',
+    github: 'https://github.com/work569594-stack',
     photo: '/assets/aistudio/WhatsApp_Image_2026-12-03_at_12.18.30_PM_585dbc44.jpeg',
     photoPosition: 'object-[50%_26%]',
     photoAlt: 'Harsh Bairagi, Lead Creator of CampusCare',
     department: 'B.Tech Computer Science & Engineering',
-    focus: 'Frontend Engineering, system architecture, 3D MITS campus mapping, full-stack workflows, and verification pipeline.',
+    focus: 'Frontend Engineering, system architecture, 3D MITS campus mapping, full-stack workflows, verification pipeline, and UI polish.',
   },
   {
     id: 'adish-jain',
@@ -50,11 +54,12 @@ export const DEVELOPER_TEAM: DeveloperMember[] = [
     role: 'Co-Lead Developer',
     enrollment: 'BTCS26O1006',
     email: '26cs1ad6@mitsgwl.ac.in',
+    linkedin: 'https://www.linkedin.com/in/adish-jain-397a29428/',
     photo: '/assets/aistudio/WhatsApp_Image_2026-12-03_at_12.22.16_PM_0bdb4de4.jpeg',
     photoPosition: 'object-[50%_58%]',
     photoAlt: 'Adish Jain, Co-Lead Developer of CampusCare',
     department: 'B.Tech Computer Science & Engineering',
-    focus: 'Student complaint portal, worker coordination views, and UI polish.',
+    focus: 'Student complaint portal and worker coordination views.',
   },
 ];
 

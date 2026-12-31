@@ -126,7 +126,7 @@ export function WorkerLoginPage() {
         initial={{ opacity: 0, y: 16, scale: 0.985 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
-        className="glass-card rounded-2xl p-6 sm:p-8 max-w-md w-full space-y-6 border border-cyan-500/20 shadow-2xl"
+        className="glass-card rounded-2xl p-6 sm:p-8 max-w-md w-full space-y-6 border border-cyan-400/20 shadow-2xl"
       >
         <div className="text-center space-y-3">
           <div className="flex justify-center">
@@ -177,7 +177,7 @@ export function WorkerLoginPage() {
         {errorMsg && (
           <div
             role="alert"
-            className="rounded-xl border border-amber-400/40 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-200"
+            className="rounded-xl border border-amber-400/40 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-300"
           >
             {errorMsg}
           </div>

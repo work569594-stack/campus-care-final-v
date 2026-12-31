@@ -5,6 +5,7 @@ export function ScrollProgressBar() {
   const location = useLocation();
   const barRef = useRef<HTMLDivElement | null>(null);
   const hidden = location.pathname === '/campus-3d';
+  const isLanding = location.pathname === '/';
 
   useEffect(() => {
     if (hidden) return;
@@ -41,11 +42,17 @@ export function ScrollProgressBar() {
   return (
     <div
       aria-hidden="true"
-      className="fixed top-0 left-0 right-0 z-50 h-[2px] pointer-events-none bg-transparent"
+      className={`fixed top-0 left-0 right-0 z-[60] h-[2px] pointer-events-none bg-transparent ${
+        isLanding ? 'mix-blend-difference' : ''
+      }`}
     >
       <div
         ref={barRef}
-        className="h-full w-full origin-left bg-gradient-to-r from-cyan-400 via-sky-400 to-violet-500 shadow-[0_0_12px_rgba(6,182,212,0.65)]"
+        className={`h-full w-full origin-left ${
+          isLanding
+            ? 'bg-[#FBF3EC]'
+            : 'bg-gradient-to-r from-cyan-400 via-sky-400 to-violet-500 shadow-[0_0_12px_rgba(6,182,212,0.65)]'
+        }`}
         style={{ transform: 'scaleX(0)' }}
       />
     </div>

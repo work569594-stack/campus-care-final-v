@@ -267,7 +267,7 @@ export function TrackPage() {
       </form>
 
       {lookupError && (
-        <div className="glass-card rounded-2xl p-5 border border-amber-400/30 text-sm text-amber-200">
+        <div className="glass-card rounded-2xl p-5 border border-amber-400/30 text-sm text-amber-300">
           {lookupError}
         </div>
       )}
@@ -298,7 +298,7 @@ export function TrackPage() {
 
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/10">
-                <MapPin className="w-3.5 h-3.5 text-cyan-400" />
+                <MapPin className="w-3.5 h-3.5 text-cyan-300" />
                 {lookupResult.room?.name ?? lookupResult.issue.room_id} ({lookupResult.issue.room_id})
               </span>
               <span className="text-slate-400">·</span>
@@ -345,11 +345,11 @@ export function TrackPage() {
             )}
 
             {lookupResult.issue.status === 'completed' && (
-              <div className="rounded-xl border border-purple-400/35 bg-purple-500/12 p-4 flex items-start gap-2.5 text-xs text-purple-200">
-                <CheckCheck className="w-4 h-4 shrink-0 mt-0.5 text-purple-300" />
+              <div className="rounded-xl border border-indigo-400/35 bg-indigo-500/12 p-4 flex items-start gap-2.5 text-xs text-violet-300">
+                <CheckCheck className="w-4 h-4 shrink-0 mt-0.5 text-violet-300" />
                 <div>
-                  <p className="font-semibold text-purple-100">Work Completed — Awaiting Admin Verification</p>
-                  <p className="text-purple-200/80 mt-0.5">
+                  <p className="font-semibold text-violet-300">Work Completed — Awaiting Admin Verification</p>
+                  <p className="text-violet-300/80 mt-0.5">
                     The assigned worker marked this task completed. It will move to Green &ldquo;Resolved&rdquo; once an administrator verifies the fix.
                   </p>
                 </div>
@@ -420,7 +420,7 @@ export function TrackPage() {
               </div>
               {lookupResult.technician && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-mono-tabular text-slate-300">
-                  <Phone className="w-3.5 h-3.5 text-cyan-400" />
+                  <Phone className="w-3.5 h-3.5 text-cyan-300" />
                   {lookupResult.technician.phone}
                 </span>
               )}
@@ -444,7 +444,7 @@ export function TrackPage() {
                         : 'unresolved',
                   })
                 }
-                className="px-3.5 py-2 rounded-xl text-xs font-medium border border-amber-400/35 bg-amber-500/12 hover:bg-amber-500/22 text-amber-200 inline-flex items-center gap-1.5 transition-colors"
+                className="px-3.5 py-2 rounded-xl text-xs font-medium border border-amber-400/35 bg-amber-500/12 hover:bg-amber-500/22 text-amber-300 inline-flex items-center gap-1.5 transition-colors"
               >
                 <MessageSquareWarning className="w-3.5 h-3.5" />
                 <span>Report False Completion / Unresolved</span>
@@ -479,7 +479,7 @@ export function TrackPage() {
                         {stage === 'resolved' && reached ? (
                           <CheckCircle2 className="w-4 h-4 text-green-300" />
                         ) : stage === 'completed' && reached ? (
-                          <CheckCheck className="w-3.5 h-3.5 text-purple-300" />
+                          <CheckCheck className="w-3.5 h-3.5 text-violet-300" />
                         ) : reached ? (
                           <UserCheck className="w-3.5 h-3.5" />
                         ) : (
@@ -489,7 +489,7 @@ export function TrackPage() {
                       {idx < TIMELINE_ORDER.length - 1 && (
                         <div
                           className={`w-px h-7 mt-1 ${
-                            idx < currentStageIdx ? 'bg-cyan-400/50' : 'bg-white/10'
+                            idx < currentStageIdx ? 'bg-cyan-500/50' : 'bg-white/10'
                           }`}
                         />
                       )}
@@ -533,7 +533,7 @@ export function TrackPage() {
               <p className="text-xs text-slate-400 font-mono-tabular">
                 Total: <span className="text-white">{mySummary.total}</span> · Active:{' '}
                 <span className="text-blue-300">{mySummary.active}</span> · Awaiting Verification:{' '}
-                <span className="text-purple-300">{mySummary.awaitingVerification}</span> · Resolved:{' '}
+                <span className="text-violet-300">{mySummary.awaitingVerification}</span> · Resolved:{' '}
                 <span className="text-green-300">{mySummary.resolved}</span>
               </p>
             )}

@@ -15,32 +15,32 @@ const STATUS_META: Record<
 > = {
   reported: {
     label: 'Pending',
-    colorClass: 'text-slate-200 bg-slate-500/15 border-slate-400/35',
+    colorClass: 'text-[#FBF3EC] border-[#FBF3EC]/25 bg-transparent',
     Icon: CircleDot,
   },
   acknowledged: {
     label: 'Acknowledged',
-    colorClass: 'text-slate-300 bg-slate-500/12 border-slate-400/30',
+    colorClass: 'text-[#C7C2BC] border-[#FBF3EC]/22 bg-transparent',
     Icon: Clock,
   },
   assigned: {
     label: 'Assigned',
-    colorClass: 'text-orange-300 bg-orange-500/15 border-orange-400/35',
+    colorClass: 'text-[#FBF3EC] border-[#FBF3EC]/40 bg-[#FBF3EC]/[0.06]',
     Icon: UserCheck,
   },
   in_progress: {
     label: 'Work in Progress',
-    colorClass: 'text-blue-300 bg-blue-500/15 border-blue-400/35',
+    colorClass: 'text-[#FBF3EC] border-[#FBF3EC]/55 bg-[#FBF3EC]/[0.1]',
     Icon: Wrench,
   },
   completed: {
     label: 'Awaiting Verification',
-    colorClass: 'text-purple-300 bg-purple-500/15 border-purple-400/35',
+    colorClass: 'text-amber-200 border-amber-300/45 bg-amber-500/10',
     Icon: CheckCheck,
   },
   resolved: {
     label: 'Resolved',
-    colorClass: 'text-green-300 bg-green-500/15 border-green-400/40',
+    colorClass: 'text-[#0A0A0A] border-[#FBF3EC] bg-[#FBF3EC]',
     Icon: CheckCircle2,
   },
 };
@@ -49,9 +49,9 @@ export function StatusBadge({ status }: { status: IssueStatus }) {
   const { label, colorClass, Icon } = STATUS_META[status] ?? STATUS_META.reported;
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 ${colorClass}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 border font-mono-tabular text-[10px] uppercase tracking-[0.08em] whitespace-nowrap shrink-0 ${colorClass}`}
     >
-      <Icon className="w-3.5 h-3.5 shrink-0" />
+      <Icon className="w-3 h-3 shrink-0" />
       <span>{label}</span>
     </span>
   );
@@ -60,23 +60,23 @@ export function StatusBadge({ status }: { status: IssueStatus }) {
 export function UrgencyBadge({ urgency }: { urgency: IssueUrgency }) {
   if (urgency === 'urgent') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-400/40 bg-amber-500/15 text-amber-300 text-xs font-medium whitespace-nowrap shrink-0">
-        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 border border-amber-300/55 bg-amber-500/12 text-amber-200 font-mono-tabular text-[10px] uppercase tracking-[0.08em] whitespace-nowrap shrink-0">
+        <AlertTriangle className="w-3 h-3 shrink-0" />
         <span>Urgent</span>
       </span>
     );
   }
   if (urgency === 'medium') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-cyan-300 whitespace-nowrap shrink-0">
-        <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" aria-hidden="true" />
+      <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[10px] uppercase tracking-[0.08em] text-[#FBF3EC] whitespace-nowrap shrink-0">
+        <span className="w-1.5 h-1.5 rounded-full bg-[#FBF3EC]" aria-hidden="true" />
         <span>Medium</span>
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 whitespace-nowrap shrink-0">
-      <span className="w-1.5 h-1.5 rounded-full bg-slate-500" aria-hidden="true" />
+    <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[10px] uppercase tracking-[0.08em] text-[#9A9690] whitespace-nowrap shrink-0">
+      <span className="w-1.5 h-1.5 rounded-full bg-[#9A9690]" aria-hidden="true" />
       <span>Low</span>
     </span>
   );

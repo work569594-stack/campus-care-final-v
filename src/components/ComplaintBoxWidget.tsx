@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
@@ -66,6 +66,8 @@ const TYPE_LABEL_MAP: Record<ComplaintType, string> = {
 };
 
 export function ComplaintBoxWidget() {
+  const location = useLocation();
+  const isLanding = location.pathname === '/';
   const { user } = useAuth();
   const { play } = useSound();
   const { pushToast } = useToast();
@@ -202,24 +204,32 @@ export function ComplaintBoxWidget() {
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             onClick={() => setOpen(true)}
             aria-label="Open Student Complaint Box"
-            className="px-4 py-3 rounded-2xl glass-card border border-amber-400/35 hover:border-cyan-400/50 text-white shadow-2xl flex items-center gap-2.5 transition-transform hover:scale-[1.02]"
+            className={
+              isLanding
+                ? 'editorial-focus px-4 py-2 rounded-full bg-[#0A0A0A] border border-[#FBF3EC]/25 hover:border-[#FBF3EC] text-[#FBF3EC] shadow-xl flex items-center gap-2 transition-colors'
+                : 'px-4 py-2.5 rounded-2xl glass-card border border-amber-400/35 hover:border-cyan-400/50 text-white shadow-2xl shadow-black/50 flex items-center gap-2 transition-colors'
+            }
           >
-            <MessageSquareWarning className="w-4 h-4 text-amber-300" />
-            <span className="text-xs font-semibold">Complaint Box</span>
+            <MessageSquareWarning
+              className={`w-3.5 h-3.5 ${isLanding ? 'text-[#FBF3EC]' : 'text-amber-300'}`}
+            />
+            <span className="text-xs font-medium whitespace-nowrap">Complaint Box</span>
           </motion.button>
         ) : (
           <motion.div
             key="cmp-panel"
-            initial={{ opacity: 0, scale: 0.95, y: 16 }}
+            initial={{ opacity: 0, scale: 0.96, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 12 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="w-[calc(100vw-2.5rem)] sm:w-[400px] max-h-[82vh] flex flex-col glass-card rounded-2xl border border-white/15 shadow-2xl overflow-hidden bg-[#090E1A]/95 origin-bottom-left"
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className="w-[calc(100vw-2.5rem)] sm:w-[400px] max-h-[82vh] flex flex-col rounded-2xl border border-white/15 shadow-2xl shadow-black/60 overflow-hidden bg-[#090E1A]/95 backdrop-blur-xl origin-bottom-left"
           >
           {/* Header */}
-          <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between bg-[#070B14]">
-            <div className="flex items-center gap-2">
-              <MessageSquareWarning className="w-4 h-4 text-amber-300" />
+          <div className="px-4 py-3.5 border-b border-white/[0.08] flex items-center justify-between bg-[#070B14]">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center shrink-0">
+                <MessageSquareWarning className="w-4 h-4 text-amber-300" />
+              </div>
               <div>
                 <p className="font-display text-sm font-semibold text-white">
                   Student Complaint Box
@@ -240,14 +250,14 @@ export function ComplaintBoxWidget() {
           </div>
 
           {/* Tabs */}
-          <div className="px-4 pt-3 flex items-center gap-2">
+          <div className="px-4 py-2.5 flex items-center gap-2 border-b border-white/[0.08] bg-[#070B14]/60">
             <button
               type="button"
               onClick={() => setTab('submit')}
-              className={`flex-1 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
                 tab === 'submit'
-                  ? 'bg-cyan-500/20 text-white border-cyan-400/40'
-                  : 'bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white'
+                  ? 'bg-cyan-500/20 border-cyan-400/40 text-cyan-200'
+                  : 'border-transparent text-slate-400 hover:text-white hover:bg-white/[0.04]'
               }`}
             >
               Submit Complaint
@@ -255,10 +265,10 @@ export function ComplaintBoxWidget() {
             <button
               type="button"
               onClick={() => setTab('history')}
-              className={`flex-1 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
                 tab === 'history'
-                  ? 'bg-cyan-500/20 text-white border-cyan-400/40'
-                  : 'bg-white/[0.03] text-slate-400 border-white/[0.07] hover:text-white'
+                  ? 'bg-cyan-500/20 border-cyan-400/40 text-cyan-200'
+                  : 'border-transparent text-slate-400 hover:text-white hover:bg-white/[0.04]'
               }`}
             >
               My Escalations ({myComplaints.length})
@@ -284,13 +294,13 @@ export function ComplaintBoxWidget() {
             ) : tab === 'submit' ? (
               <form onSubmit={handleSubmit} className="space-y-3.5">
                 {lastSubmitted && (
-                  <div className="rounded-xl border border-emerald-400/35 bg-emerald-500/12 p-3 text-xs text-emerald-200 flex items-start gap-2">
+                  <div className="rounded-xl border border-emerald-400/35 bg-emerald-500/12 p-3 text-xs text-emerald-300 flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                     <div>
                       <p className="font-semibold">
                         Submitted as {lastSubmitted.complaint_code}
                       </p>
-                      <p className="text-emerald-200/80 mt-0.5">
+                      <p className="text-emerald-300/80 mt-0.5">
                         MITS Estates can now review your escalation in the Admin Console.
                       </p>
                     </div>
@@ -300,7 +310,7 @@ export function ComplaintBoxWidget() {
                 {errorMsg && (
                   <div
                     role="alert"
-                    className="rounded-xl border border-amber-400/40 bg-amber-500/12 px-3 py-2 text-xs text-amber-200"
+                    className="rounded-xl border border-amber-400/40 bg-amber-500/12 px-3 py-2 text-xs text-amber-300"
                   >
                     {errorMsg}
                   </div>
@@ -344,7 +354,7 @@ export function ComplaintBoxWidget() {
                           onClick={() => handleSelectTicketChip(iss)}
                           className={`px-2 py-1 rounded-lg font-mono-tabular text-[11px] border transition-colors ${
                             ticketId.toUpperCase() === iss.ticket_id
-                              ? 'bg-cyan-500/20 border-cyan-400/40 text-cyan-200'
+                              ? 'bg-cyan-500/20 border-cyan-400/40 text-cyan-300'
                               : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white'
                           }`}
                         >
@@ -473,7 +483,7 @@ export function ComplaintBoxWidget() {
                     )}
                     <p className="text-xs text-slate-300 leading-relaxed">{cmp.message}</p>
                     {cmp.admin_response && (
-                      <div className="mt-1.5 pt-1.5 border-t border-white/[0.06] text-[11px] text-emerald-200">
+                      <div className="mt-1.5 pt-1.5 border-t border-white/[0.06] text-[11px] text-emerald-300">
                         <strong>Admin Response:</strong> {cmp.admin_response}
                       </div>
                     )}

@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { motion, useMotionValue, useSpring } from 'motion/react';
 
 type CursorMode = 'default' | 'interactive' | 'press' | 'drag' | 'view' | 'native';
 
 export function CustomCursor() {
+  const location = useLocation();
+  const isLanding = location.pathname === '/';
   const [enabled, setEnabled] = useState(false);
   const [visible, setVisible] = useState(false);
   const [mode, setMode] = useState<CursorMode>('default');
@@ -116,9 +119,11 @@ export function CustomCursor() {
   return (
     <div
       aria-hidden="true"
-      className="fixed inset-0 z-[9999] pointer-events-none overflow-hidden"
+      className={`fixed inset-0 z-[9999] pointer-events-none overflow-hidden ${
+        isLanding ? 'mix-blend-difference' : ''
+      }`}
     >
-      {/* Spring-lagged gradient ring */}
+      {/* Spring-lagged ring */}
       <motion.div
         style={{
           x: ringX,
@@ -135,13 +140,21 @@ export function CustomCursor() {
       >
         <div
           className={`w-full h-full rounded-full border transition-colors duration-150 ${
-            isExpanded
-              ? 'border-cyan-400/80 bg-cyan-500/12 shadow-[0_0_24px_rgba(6,182,212,0.35)]'
-              : 'border-violet-400/55 bg-transparent'
+            isLanding
+              ? isExpanded
+                ? 'border-[#FBF3EC] bg-[#FBF3EC]/12'
+                : 'border-[#FBF3EC]/85 bg-transparent'
+              : isExpanded
+                ? 'border-cyan-400/80 bg-cyan-500/12 shadow-[0_0_24px_rgba(6,182,212,0.35)]'
+                : 'border-violet-400/55 bg-transparent'
           }`}
         />
         {label && (
-          <span className="absolute text-[9px] font-semibold tracking-wide text-cyan-200 select-none">
+          <span
+            className={`absolute text-[9px] font-semibold tracking-wide select-none ${
+              isLanding ? 'text-[#FBF3EC]' : 'text-cyan-200'
+            }`}
+          >
             {label}
           </span>
         )}
@@ -160,7 +173,11 @@ export function CustomCursor() {
           opacity: visible ? 1 : 0,
         }}
         transition={{ duration: 0.08 }}
-        className="fixed top-0 left-0 w-2 h-2 rounded-full bg-gradient-to-tr from-cyan-400 to-violet-400 shadow-[0_0_10px_rgba(6,182,212,0.85)]"
+        className={`fixed top-0 left-0 w-1.5 h-1.5 rounded-full ${
+          isLanding
+            ? 'bg-[#FBF3EC]'
+            : 'bg-gradient-to-tr from-cyan-400 to-violet-400 shadow-[0_0_10px_rgba(6,182,212,0.85)]'
+        }`}
       />
     </div>
   );

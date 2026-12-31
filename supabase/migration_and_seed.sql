@@ -763,6 +763,190 @@ BEGIN
 END $$;
 
 -- ============================================================================
+-- 14. INSTITUTIONAL PLATFORM v2 EXTENSIONS (Faculty Role, Dual Auth, Governance)
+-- ============================================================================
+
+ALTER TYPE public.app_role ADD VALUE IF NOT EXISTS 'faculty';
+ALTER TYPE public.app_role ADD VALUE IF NOT EXISTS 'worker';
+ALTER TYPE public.issue_status ADD VALUE IF NOT EXISTS 'completed';
+
+CREATE TABLE IF NOT EXISTS public.departments (
+  id text PRIMARY KEY,
+  code text UNIQUE NOT NULL,
+  name text NOT NULL,
+  building text,
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS institute_id text UNIQUE,
+  ADD COLUMN IF NOT EXISTS department_id text REFERENCES public.departments(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS designation text,
+  ADD COLUMN IF NOT EXISTS account_status text NOT NULL DEFAULT 'active'
+    CHECK (account_status IN ('active', 'pending_approval', 'rejected', 'suspended')),
+  ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+
+ALTER TABLE public.issues
+  ADD COLUMN IF NOT EXISTS assigned_faculty_id uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS department_id text REFERENCES public.departments(id) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS public.auth_identities (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  provider text NOT NULL CHECK (provider IN ('google', 'local')),
+  provider_subject text NOT NULL,
+  email text NOT NULL,
+  email_verified boolean NOT NULL DEFAULT false,
+  hosted_domain text,
+  linked_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (provider, provider_subject),
+  UNIQUE (user_id, provider)
+);
+
+CREATE TABLE IF NOT EXISTS public.registration_requests (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  google_sub text,
+  email text NOT NULL,
+  hosted_domain text,
+  institute_id text NOT NULL,
+  full_name text NOT NULL,
+  department_id text REFERENCES public.departments(id) ON DELETE SET NULL,
+  status text NOT NULL DEFAULT 'PENDING_APPROVAL'
+    CHECK (status IN ('PENDING_APPROVAL', 'APPROVED', 'REJECTED')),
+  admin_note text,
+  reviewed_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  reviewed_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reg_pending_email
+  ON public.registration_requests (lower(email))
+  WHERE status = 'PENDING_APPROVAL';
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reg_pending_institute_id
+  ON public.registration_requests (upper(institute_id))
+  WHERE status = 'PENDING_APPROVAL';
+
+CREATE TABLE IF NOT EXISTS public.announcements (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  title text NOT NULL,
+  body text NOT NULL,
+  category text NOT NULL DEFAULT 'general'
+    CHECK (category IN ('general', 'maintenance', 'academic', 'safety', 'event')),
+  audience text NOT NULL DEFAULT 'all'
+    CHECK (audience IN ('all', 'students', 'faculty', 'staff')),
+  pinned boolean NOT NULL DEFAULT false,
+  department_id text REFERENCES public.departments(id) ON DELETE SET NULL,
+  author_id uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  published_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.notifications (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  title text NOT NULL,
+  message text NOT NULL,
+  type text NOT NULL DEFAULT 'info'
+    CHECK (type IN ('info', 'success', 'warning', 'complaint', 'registration', 'announcement')),
+  link text,
+  read_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_user_created
+  ON public.notifications (user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.audit_logs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  actor_id uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  actor_role text,
+  action text NOT NULL,
+  target_type text,
+  target_id text,
+  details_json jsonb,
+  ip_address text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at
+  ON public.audit_logs (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.platform_settings (
+  key text PRIMARY KEY,
+  value jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- RLS Policies for v2 tables
+ALTER TABLE public.departments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.auth_identities ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.registration_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.announcements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.platform_settings ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public read departments" ON public.departments;
+CREATE POLICY "Public read departments" ON public.departments FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Admins manage departments" ON public.departments;
+CREATE POLICY "Admins manage departments" ON public.departments FOR ALL
+  USING (public.has_role(auth.uid(), 'admin'))
+  WITH CHECK (public.has_role(auth.uid(), 'admin'));
+
+DROP POLICY IF EXISTS "Users read own identities or admin" ON public.auth_identities;
+CREATE POLICY "Users read own identities or admin" ON public.auth_identities FOR SELECT
+  USING (user_id = auth.uid() OR public.has_role(auth.uid(), 'admin'));
+
+DROP POLICY IF EXISTS "Own or faculty dept or admin read registrations" ON public.registration_requests;
+CREATE POLICY "Own or faculty dept or admin read registrations" ON public.registration_requests FOR SELECT
+  USING (
+    user_id = auth.uid()
+    OR public.has_role(auth.uid(), 'admin')
+    OR (
+      public.has_role(auth.uid(), 'faculty')
+      AND department_id = (SELECT p.department_id FROM public.profiles p WHERE p.id = auth.uid())
+    )
+  );
+DROP POLICY IF EXISTS "Admins manage registrations" ON public.registration_requests;
+CREATE POLICY "Admins manage registrations" ON public.registration_requests FOR UPDATE
+  USING (public.has_role(auth.uid(), 'admin'))
+  WITH CHECK (public.has_role(auth.uid(), 'admin'));
+
+DROP POLICY IF EXISTS "Scoped read announcements" ON public.announcements;
+CREATE POLICY "Scoped read announcements" ON public.announcements FOR SELECT
+  USING (
+    audience = 'all'
+    OR public.has_role(auth.uid(), 'admin')
+    OR (audience = 'students' AND public.has_role(auth.uid(), 'student'))
+    OR (audience = 'faculty' AND public.has_role(auth.uid(), 'faculty'))
+    OR (audience = 'staff' AND (public.has_role(auth.uid(), 'worker') OR public.has_role(auth.uid(), 'faculty')))
+  );
+DROP POLICY IF EXISTS "Admins manage announcements" ON public.announcements;
+CREATE POLICY "Admins manage announcements" ON public.announcements FOR ALL
+  USING (public.has_role(auth.uid(), 'admin'))
+  WITH CHECK (public.has_role(auth.uid(), 'admin'));
+
+DROP POLICY IF EXISTS "Users manage own notifications" ON public.notifications;
+CREATE POLICY "Users manage own notifications" ON public.notifications FOR ALL
+  USING (user_id = auth.uid())
+  WITH CHECK (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "Admins read audit logs" ON public.audit_logs;
+CREATE POLICY "Admins read audit logs" ON public.audit_logs FOR SELECT
+  USING (public.has_role(auth.uid(), 'admin'));
+
+DROP POLICY IF EXISTS "Admins manage platform settings" ON public.platform_settings;
+CREATE POLICY "Admins manage platform settings" ON public.platform_settings FOR ALL
+  USING (public.has_role(auth.uid(), 'admin'))
+  WITH CHECK (public.has_role(auth.uid(), 'admin'));
+
+-- ============================================================================
 -- PROMOTE AN ACCOUNT TO ADMIN (Run after signing up your staff account)
 -- Replace 'your-admin-email@mitsgwalior.in' with your exact Supabase auth email:
 -- ============================================================================

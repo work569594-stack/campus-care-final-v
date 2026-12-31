@@ -204,7 +204,7 @@ export function WorkerDashboardPage() {
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
       {/* Worker Header */}
-      <div className="glass-card rounded-2xl p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4 border border-cyan-500/20">
+      <div className="glass-card rounded-2xl p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4 border border-cyan-400/20">
         <div className="flex items-center gap-3.5">
           <MitsLogo size={42} />
           <div>
@@ -234,7 +234,7 @@ export function WorkerDashboardPage() {
         <div className="rounded-xl bg-white/[0.04] border border-white/10 px-3.5 py-2 text-xs text-slate-300 max-w-xs">
           <p className="font-medium text-white">Verification Policy</p>
           <p className="text-slate-400 mt-0.5">
-            Attach repair photos and mark tasks <strong className="text-indigo-300">Completed</strong>. Admin verifies every fix before official resolution.
+            Attach repair photos and mark tasks <strong className="text-violet-300">Completed</strong>. Admin verifies every fix before official resolution.
           </p>
         </div>
       </div>
@@ -244,7 +244,7 @@ export function WorkerDashboardPage() {
         {[
           { label: 'Assigned / Pending', value: counts.pending, tone: 'text-cyan-300' },
           { label: 'Work in Progress', value: counts.inProgress, tone: 'text-sky-300' },
-          { label: 'Awaiting Verification', value: counts.completed, tone: 'text-indigo-300' },
+          { label: 'Awaiting Verification', value: counts.completed, tone: 'text-violet-300' },
           { label: 'Verified Resolved', value: counts.resolved, tone: 'text-emerald-300' },
         ].map((kpi, idx) => (
           <motion.div
@@ -306,14 +306,14 @@ export function WorkerDashboardPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-7 space-y-3">
             {[1, 2, 3].map((n) => (
-              <div key={n} className="h-28 rounded-2xl bg-white/[0.04] animate-pulse" />
+              <div key={n} className="h-28 rounded-xl bg-white/[0.04] animate-pulse" />
             ))}
           </div>
-          <div className="lg:col-span-5 h-72 rounded-2xl bg-white/[0.04] animate-pulse" />
+          <div className="lg:col-span-5 h-72 rounded-xl bg-white/[0.04] animate-pulse" />
         </div>
       ) : filteredIssues.length === 0 ? (
         <div className="glass-card rounded-2xl p-10 text-center space-y-2">
-          <ClipboardCheck className="w-8 h-8 text-cyan-400 mx-auto" />
+          <ClipboardCheck className="w-8 h-8 text-cyan-300 mx-auto" />
           <p className="font-display text-base font-semibold text-white">
             No assigned complaints in this view
           </p>
@@ -354,7 +354,7 @@ export function WorkerDashboardPage() {
 
                   <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
                     <span className="inline-flex items-center gap-1">
-                      <MapPin className="w-3.5 h-3.5 text-cyan-400" />
+                      <MapPin className="w-3.5 h-3.5 text-cyan-300" />
                       {issue.room?.name ?? issue.room_id} ({issue.room_id})
                     </span>
                     <span>{issue.category}</span>
@@ -462,11 +462,11 @@ export function WorkerDashboardPage() {
                 )}
 
               {selectedIssue.status === 'resolved' ? (
-                <div className="rounded-xl border border-emerald-400/35 bg-emerald-500/12 p-4 flex items-start gap-2.5 text-xs text-emerald-200">
+                <div className="rounded-xl border border-emerald-400/35 bg-emerald-500/12 p-4 flex items-start gap-2.5 text-xs text-emerald-300">
                   <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
                   <div>
                     <p className="font-semibold">Verified &amp; Resolved by Admin</p>
-                    <p className="text-emerald-200/80 mt-0.5">
+                    <p className="text-emerald-300/80 mt-0.5">
                       This task has been inspected and officially closed by MITS Estates.
                     </p>
                   </div>
@@ -474,7 +474,7 @@ export function WorkerDashboardPage() {
               ) : (
                 <div className="space-y-3.5 pt-2 border-t border-white/[0.08]">
                   {selectedIssue.status === 'completed' && (
-                    <div className="rounded-xl border border-indigo-400/35 bg-indigo-500/12 p-3 text-xs text-indigo-200 flex items-start gap-2">
+                    <div className="rounded-xl border border-indigo-400/35 bg-indigo-500/12 p-3 text-xs text-violet-300 flex items-start gap-2">
                       <CheckCheck className="w-4 h-4 shrink-0 mt-0.5" />
                       <span>
                         Submitted for Admin Verification. Waiting for Estates inspection to officially mark Resolved.

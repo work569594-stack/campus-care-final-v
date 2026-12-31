@@ -107,7 +107,7 @@ export function AdminLoginPage() {
         initial={{ opacity: 0, y: 16, scale: 0.985 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
-        className="glass-card rounded-2xl p-6 sm:p-8 max-w-md w-full space-y-6 border border-violet-500/20 shadow-2xl"
+        className="glass-card rounded-2xl p-6 sm:p-8 max-w-md w-full space-y-6 border border-indigo-400/20 shadow-2xl"
       >
         <div className="text-center space-y-3">
           <div className="flex justify-center">
@@ -130,7 +130,7 @@ export function AdminLoginPage() {
         </div>
 
         {needsAdminSetup && !checkingStatus && (
-          <div className="rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-3.5 py-2.5 text-xs text-cyan-200 flex items-start gap-2">
+          <div className="rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-3.5 py-2.5 text-xs text-cyan-300 flex items-start gap-2">
             <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-cyan-300" />
             <span>
               No staff administrator is registered yet. Claiming this form locks one-time setup
@@ -142,7 +142,7 @@ export function AdminLoginPage() {
         {errorMsg && (
           <div
             role="alert"
-            className="rounded-xl border border-amber-400/40 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-200"
+            className="rounded-xl border border-amber-400/40 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-300"
           >
             {errorMsg}
           </div>

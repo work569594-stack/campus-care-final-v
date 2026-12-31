@@ -8,7 +8,7 @@ export class ApiError extends Error {
   }
 }
 
-export type AuthScope = 'student' | 'worker' | 'admin' | 'default';
+export type AuthScope = 'student' | 'faculty' | 'worker' | 'admin' | 'default';
 
 // Held strictly in JS memory (never localStorage or sessionStorage) so authenticated
 // requests also succeed in strict iframe environments and multi-portal workflows.
@@ -51,6 +51,9 @@ function resolveScopeForUrl(url: string): AuthScope {
   if (url.startsWith('/api/admin') || url.startsWith('/api/technicians')) {
     return 'admin';
   }
+  if (url.startsWith('/api/faculty')) {
+    return 'faculty';
+  }
   if (url.startsWith('/api/worker')) {
     return 'worker';
   }
@@ -63,7 +66,7 @@ function resolveScopeForUrl(url: string): AuthScope {
     return 'student';
   }
   if (url.startsWith('/api/auth/me')) {
-    const match = url.match(/[?&]scope=(student|worker|admin)\b/);
+    const match = url.match(/[?&]scope=(student|faculty|worker|admin)\b/);
     if (match) {
       return match[1] as AuthScope;
     }
@@ -82,7 +85,7 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
 
   const token =
     requestScope !== 'default'
-      ? tokensByScope[requestScope] ?? (activeScope === 'default' ? tokensByScope.default : null) ?? null
+      ? tokensByScope[requestScope] ?? tokensByScope.default ?? null
       : getSessionToken(activeScope);
 
   if (token && !headers.has('Authorization')) {

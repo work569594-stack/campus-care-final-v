@@ -130,7 +130,7 @@ export function FloorPlanSVG({
 
         <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-cyan-400/40 border border-cyan-400" />
+            <span className="w-2.5 h-2.5 rounded-sm bg-cyan-500/40 border border-cyan-400" />
             Open issue
           </span>
           <span className="inline-flex items-center gap-1.5">
@@ -146,10 +146,10 @@ export function FloorPlanSVG({
         </div>
       </div>
 
-      <div className="relative rounded-2xl border border-white/10 bg-[#070B14] p-3 sm:p-4 overflow-hidden">
+      <div className="relative rounded-xl border border-white/10 bg-[#070B14] p-3 sm:p-4 overflow-hidden">
         <div className="flex items-center justify-between text-[11px] text-slate-400 mb-2 px-1">
           <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
-            <Layers className="w-3.5 h-3.5 text-cyan-400" />
+            <Layers className="w-3.5 h-3.5 text-cyan-300" />
             {activeFloor === 'GF'
               ? 'Institute Building (Ground Floor) & Workshop Block'
               : 'Institute Building (First Floor), Library, MBA & Courts'}

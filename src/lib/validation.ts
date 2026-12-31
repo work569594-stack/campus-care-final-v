@@ -154,6 +154,180 @@ export const adminComplaintUpdateSchema = z.object({
   reopen_ticket: z.boolean().optional(),
 });
 
+export const instituteLoginSchema = z.object({
+  institute_id: z
+    .string()
+    .trim()
+    .min(3, 'Enter your unique Institute ID or enrollment number')
+    .max(40, 'Institute ID cannot exceed 40 characters'),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+});
+
+export const registrationRequestSchema = z.object({
+  full_name: z.string().trim().min(2, 'Enter your full name').max(100),
+  institute_id: z
+    .string()
+    .trim()
+    .min(3, 'Enter your unique Institute ID (e.g. BTCS26O1050)')
+    .max(40)
+    .regex(/^[A-Za-z0-9][A-Za-z0-9\-_/]{2,39}$/, 'Use letters, numbers, hyphens, or slashes only'),
+  email: z.string().trim().email('Enter a valid email address'),
+  department_id: z.string().trim().min(1, 'Select your department'),
+  password: z.string().min(8, 'Password must be at least 8 characters').optional(),
+});
+
+export const reviewRegistrationSchema = z.object({
+  decision: z.enum(['APPROVED', 'REJECTED']),
+  admin_note: z.string().trim().max(400).optional(),
+  grant_role: z.enum(['student', 'faculty']).optional(),
+});
+
+export const updateProfileSchema = z.object({
+  full_name: z.string().trim().min(2, 'Full name must be at least 2 characters').max(100),
+  phone: z.string().trim().max(24).optional().nullable(),
+  department_id: z.string().trim().max(60).optional().nullable(),
+  designation: z.string().trim().max(80).optional().nullable(),
+});
+
+export const linkInstituteSchema = z.object({
+  institute_id: z
+    .string()
+    .trim()
+    .min(3, 'Enter your unique Institute ID')
+    .max(40)
+    .regex(/^[A-Za-z0-9][A-Za-z0-9\-_/]{2,39}$/, 'Use letters, numbers, hyphens, or slashes only'),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
+});
+
+export const announcementSchema = z.object({
+  title: z.string().trim().min(4, 'Title must be at least 4 characters').max(140),
+  body: z.string().trim().min(10, 'Message must be at least 10 characters').max(3000),
+  category: z.enum(['general', 'maintenance', 'academic', 'safety', 'event']),
+  audience: z.enum(['all', 'students', 'faculty', 'staff']),
+  pinned: z.boolean().optional(),
+  department_id: z.string().trim().max(60).optional().nullable(),
+  expires_at: z.string().trim().max(40).optional().nullable(),
+});
+
+export const adminUpdateUserSchema = z.object({
+  roles: z
+    .array(z.enum(['student', 'faculty', 'worker', 'admin']))
+    .min(1, 'At least one role is required')
+    .optional(),
+  account_status: z.enum(['active', 'pending_approval', 'rejected', 'suspended']).optional(),
+  department_id: z.string().trim().max(60).optional().nullable(),
+  designation: z.string().trim().max(80).optional().nullable(),
+});
+
+export const adminAssignFacultySchema = z.object({
+  facultyUserId: z.string().trim().min(1).nullable(),
+});
+
+export const facultyUpdateIssueStatusSchema = z.object({
+  status: z.enum(['acknowledged', 'in_progress']),
+  note: z.string().trim().max(300).optional(),
+});
+
+export const updateSettingsSchema = z.object({
+  require_registration_approval: z.boolean().optional(),
+  maintenance_sla_hours: z.number().int().min(4).max(336).optional(),
+  support_email: z.string().trim().email('Enter a valid support email').or(z.literal('')).optional(),
+  campus_notice_banner: z.string().trim().max(240).optional(),
+  allow_public_demo: z.boolean().optional(),
+});
+
+const locationIdPattern = /^[A-Za-z0-9][A-Za-z0-9\-_]{1,47}$/;
+
+const buildingCategoryEnum = z.enum([
+  'Academic Blocks',
+  'Hostels',
+  'Food Courts',
+  'Sports Facilities',
+  'Administrative Buildings',
+]);
+
+const floorCodeEnum = z.enum(['GF', 'FF', 'OUTDOOR']);
+
+const roomTypeEnum = z.enum([
+  'classroom',
+  'smart_class',
+  'lab',
+  'seminar_hall',
+  'staff_room',
+  'hod_office',
+  'admin',
+  'toilet',
+  'common',
+  'amenity',
+  'store',
+]);
+
+export const createBuildingSchema = z.object({
+  id: z.string().trim().regex(locationIdPattern, 'Use letters, numbers, hyphens, or underscores (2-48 chars)'),
+  name: z.string().trim().min(2, 'Building name must be at least 2 characters').max(100),
+  code: z.string().trim().min(1, 'Short code is required').max(16),
+  description: z.string().trim().max(600).optional().nullable(),
+  category: buildingCategoryEnum.default('Academic Blocks'),
+  model_key: z.string().trim().max(64).optional().nullable(),
+  facilities: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+  sort_order: z.number().int().min(0).max(999).optional(),
+  is_active: z.boolean().optional(),
+});
+
+export const updateBuildingSchema = z.object({
+  name: z.string().trim().min(2).max(100).optional(),
+  code: z.string().trim().min(1).max(16).optional(),
+  description: z.string().trim().max(600).optional().nullable(),
+  category: buildingCategoryEnum.optional(),
+  model_key: z.string().trim().max(64).optional().nullable(),
+  facilities: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+  sort_order: z.number().int().min(0).max(999).optional(),
+  is_active: z.boolean().optional(),
+});
+
+export const createFloorSchema = z.object({
+  id: z.string().trim().regex(locationIdPattern, 'Use letters, numbers, hyphens, or underscores (2-48 chars)'),
+  building_id: z.string().trim().min(2, 'Select a parent building').max(48),
+  code: floorCodeEnum,
+  label: z.string().trim().min(2, 'Floor label is required').max(60),
+  level_order: z.number().int().min(-2).max(50).optional(),
+  is_active: z.boolean().optional(),
+});
+
+export const updateFloorSchema = z.object({
+  code: floorCodeEnum.optional(),
+  label: z.string().trim().min(2).max(60).optional(),
+  level_order: z.number().int().min(-2).max(50).optional(),
+  is_active: z.boolean().optional(),
+});
+
+export const createRoomSchema = z.object({
+  id: z.string().trim().regex(locationIdPattern, 'Use letters, numbers, hyphens, or underscores (2-48 chars)'),
+  name: z.string().trim().min(2, 'Room name must be at least 2 characters').max(120),
+  type: roomTypeEnum,
+  building_id: z.string().trim().min(2, 'Select a parent building').max(48),
+  floor_id: z.string().trim().min(2, 'Select a parent floor').max(48),
+  wing: z.string().trim().min(1, 'Wing or zone is required').max(60),
+  width: z.number().finite().positive().max(500).optional(),
+  depth: z.number().finite().positive().max(500).optional(),
+  description: z.string().trim().max(500).optional().nullable(),
+  facilities: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+  is_active: z.boolean().optional(),
+});
+
+export const updateRoomSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  type: roomTypeEnum.optional(),
+  building_id: z.string().trim().min(2).max(48).optional(),
+  floor_id: z.string().trim().min(2).max(48).optional(),
+  wing: z.string().trim().min(1).max(60).optional(),
+  width: z.number().finite().positive().max(500).optional(),
+  depth: z.number().finite().positive().max(500).optional(),
+  description: z.string().trim().max(500).optional().nullable(),
+  facilities: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+  is_active: z.boolean().optional(),
+});
+
 export function validateImageFile(file: File): string | null {
   if (!ALLOWED_IMAGE_TYPES.includes(file.type as (typeof ALLOWED_IMAGE_TYPES)[number])) {
     return `${file.name}: Only JPEG, PNG, or WebP images are allowed.`;

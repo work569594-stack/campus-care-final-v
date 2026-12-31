@@ -271,14 +271,20 @@ cp .env.example .env
 
 Edit `.env`:
 ```env
-# Required for the AI Campus Assistant (/api/chat)
-GEMINI_API_KEY="your_gemini_api_key"
-
 # Base URL where the app runs (used for origin verification & HTTPS cookies)
 APP_URL="http://localhost:3000"
 
-# Optional staff admin passcode (leave blank to use first-run setup on /admin/login)
+# Google Workspace OAuth (server-side ID token verification; never guess the domain)
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GOOGLE_WORKSPACE_DOMAIN=
+
+# Optional first-run / admin controls
 ADMIN_PASSCODE=
+BOOTSTRAP_ADMIN_EMAIL=
+
+# Required only if using AI chat features (/api/chat)
+GEMINI_API_KEY=
 ```
 
 ### 3. Available Commands
@@ -290,6 +296,43 @@ ADMIN_PASSCODE=
 | `npm run build` | Builds the production frontend bundle into `dist/` |
 | `NODE_ENV=production npm start` | Serves the compiled production app + API on port `3000` |
 | `npm run clean` | Removes `dist/` build output |
+
+---
+
+## Institutional Platform Features (Auth, RBAC, Approvals & Demo Mode)
+
+### Dual Authentication & Account Linking
+- **Google Workspace Sign-In (`POST /api/auth/google/verify`)**: Verifies Google ID tokens server-side against `GOOGLE_CLIENT_ID`, `exp`, `email_verified`, and exact `hd === GOOGLE_WORKSPACE_DOMAIN`. When these environment variables are not set, the UI clearly reports that Google sign-in is unconfigured rather than simulating authentication.
+- **Institute ID & Password (`POST /api/auth/login/institute`)**: Uses salted `scrypt` password hashing, sliding-window rate limiting, and temporary account lockout (6 failed attempts → 15-minute cooldown).
+- **Controlled Registration Approval (`POST /api/auth/register/request`)**: New verification requests enter `PENDING_APPROVAL` and are blocked from submitting real complaints (`403`) until reviewed and approved by an administrator (`/admin/registrations`). Duplicate pending emails or Institute IDs are rejected (`409`).
+- **Account Linking (`POST /api/auth/account/link-institute`, `POST /api/auth/account/link-google`)**: Authenticated users can explicitly link both sign-in methods to their canonical single account UUID. Accounts are never silently merged purely by matching email.
+
+### Role-Based Portals & Horizontal Navigation
+- **Student Portal (`/student/*`)**: Overview, Complaints, Announcements, Notifications, Profile & Credential Linking.
+- **Faculty Portal (`/faculty/*`)**: Overview, Assigned Complaints (acknowledge / mark in progress with notes), read-only Department Student Requests, Announcements, Notifications, Profile.
+- **Worker Portal (`/worker/*`)**: Assigned repair tasks, in-progress updates, completion proof photos.
+- **Admin Console (`/admin/*`)**: Overview & Recharts Analytics, Issues Table & Verification Drawer (with optional Faculty Coordinator assignment), Student Escalations, Registration Approvals, Users & Roles, Announcements, Heatmap & Audit, Workers, Immutable Audit Logs, Platform Settings.
+- **404 Handling**: Unknown URLs render a branded `NotFoundPage` with navigation links.
+
+### Isolated Demo Mode (`/demo`)
+- Explore **Student Demo**, **Faculty Demo**, and **Administrator Demo** using strictly fictional datasets served from `GET /api/demo/:role`.
+- A persistent **DEMO MODE** banner displays at the top with quick role switching and **Exit Demo**.
+- Real database mutations are blocked on the server (`ALL /api/demo/action/*` returns HTTP `403`) and display: *"This action is unavailable in Demo Mode. Sign in with your institutional account to access this functionality."*
+
+### Additional Schema Tables (`server/db.ts` & `supabase/migration_and_seed.sql`)
+- `departments` (11 seeded MITS departments)
+- `auth_identities` (linked `google` and `local` providers per user UUID)
+- `registration_requests` (partial unique indexes prevent duplicate pending email / Institute ID)
+- `announcements` (audience-scoped and pinned notices)
+- `notifications` (per-user read/unread alerts)
+- `audit_logs` (immutable record of reviews, role changes, verifications, and settings updates)
+- `password_reset_requests` (anti-enumeration recovery request log)
+- `platform_settings` (`require_registration_approval`, `maintenance_sla_hours`, `support_email`, `campus_notice_banner`, `allow_public_demo`)
+
+### Verification Scope Notes
+The following integrations require external operator-supplied credentials and cannot be executed in an isolated sandbox without them:
+- Live Google Workspace OAuth sign-in (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and exact `GOOGLE_WORKSPACE_DOMAIN` must be configured by the institute).
+- External Supabase PostgreSQL execution (`supabase/migration_and_seed.sql` is maintained as a ready-to-apply blueprint; the live runtime uses `node:sqlite` at `data/campuscare.db`).
 
 ---
 

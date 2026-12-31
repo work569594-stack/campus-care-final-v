@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Area,
@@ -24,11 +24,15 @@ import {
   ChevronRight,
   ClipboardList,
   Clock,
+  FileText,
   Flame,
   LayoutGrid,
+  MapPin,
+  Megaphone,
   MessageSquareWarning,
   RotateCcw,
   Search,
+  Settings,
   ShieldCheck,
   UserCheck,
   Users,
@@ -36,6 +40,14 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import {
+  AnnouncementsPanel,
+  AuditLogsPanel,
+  RegistrationsPanel,
+  SettingsPanel,
+  UsersRolesPanel,
+} from '@/src/components/admin/AdminGovernancePanels';
+import { AdminLocationsPanel } from '@/src/components/admin/AdminLocationsPanel';
 import { FloorPlanSVG } from '@/src/components/FloorPlanSVG';
 import { MitsLogo } from '@/src/components/MitsLogo';
 import { StatusBadge, UrgencyBadge } from '@/src/components/StatusBadge';
@@ -45,7 +57,10 @@ import { ALL_CATEGORIES, BUILDINGS, CAMPUS_ROOMS } from '@/src/lib/campus';
 import {
   adminUpdateComplaint,
   adminVerifyIssue,
+  assignIssueFaculty,
   assignTechnician,
+  getAdminFacultyDirectory,
+  getAdminOverview,
   getAllComplaints,
   getIssues,
   getRooms,
@@ -66,7 +81,32 @@ import type {
   Technician,
 } from '@/src/types/campus';
 
-type AdminTab = 'overview' | 'issues' | 'escalations' | 'heatmap' | 'technicians';
+type AdminTab =
+  | 'overview'
+  | 'issues'
+  | 'escalations'
+  | 'registrations'
+  | 'users'
+  | 'announcements'
+  | 'audit'
+  | 'heatmap'
+  | 'locations'
+  | 'technicians'
+  | 'settings';
+
+const VALID_ADMIN_TABS: AdminTab[] = [
+  'overview',
+  'issues',
+  'escalations',
+  'registrations',
+  'users',
+  'announcements',
+  'audit',
+  'heatmap',
+  'locations',
+  'technicians',
+  'settings',
+];
 
 const PIE_COLORS = ['#06B6D4', '#8B5CF6', '#38BDF8', '#F59E0B', '#10B981', '#6366F1'];
 
@@ -87,17 +127,39 @@ const COMPLAINT_TYPE_LABELS: Record<StudentComplaint['complaint_type'], string> 
 };
 
 export function AdminDashboardPage() {
+  const { section } = useParams<{ section?: string }>();
+  const navigate = useNavigate();
   const { enabled: soundEnabled, toggle: toggleSound, play } = useSound();
   const { pushToast } = useToast();
 
+  const routeTab: AdminTab = VALID_ADMIN_TABS.includes(section as AdminTab)
+    ? (section as AdminTab)
+    : 'overview';
+
   const [collapsed, setCollapsed] = useState(false);
-  const [tab, setTab] = useState<AdminTab>('overview');
+  const [tab, setTabState] = useState<AdminTab>(routeTab);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setTabState(routeTab);
+  }, [routeTab]);
+
+  const setTab = useCallback(
+    (next: AdminTab) => {
+      setTabState(next);
+      navigate(next === 'overview' ? '/admin' : `/admin/${next}`);
+    },
+    [navigate],
+  );
 
   const [issues, setIssues] = useState<Issue[]>([]);
   const [complaints, setComplaints] = useState<StudentComplaint[]>([]);
   const [rooms, setRooms] = useState<Room[]>(CAMPUS_ROOMS);
   const [technicians, setTechnicians] = useState<Technician[]>([]);
+  const [facultyDirectory, setFacultyDirectory] = useState<
+    Array<{ id: string; full_name: string; email: string; department_name: string | null }>
+  >([]);
+  const [pendingRegistrations, setPendingRegistrations] = useState(0);
   const [stats, setStats] = useState<CampusStats | null>(null);
 
   // Filters
@@ -120,20 +182,25 @@ export function AdminDashboardPage() {
   >({});
   const [savingComplaintId, setSavingComplaintId] = useState<string | null>(null);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (opts?: { silent?: boolean }) => {
     try {
-      const [issueList, roomList, techList, campusStats, complaintList] = await Promise.all([
-        getIssues(),
-        getRooms(),
-        getTechnicians(),
-        getStats(),
-        getAllComplaints(),
-      ]);
+      const [issueList, roomList, techList, campusStats, complaintList, adminOverview, facultyList] =
+        await Promise.all([
+          getIssues(),
+          getRooms(),
+          getTechnicians(),
+          getStats(),
+          getAllComplaints(),
+          getAdminOverview().catch(() => null),
+          getAdminFacultyDirectory().catch(() => []),
+        ]);
       setIssues(issueList);
       setRooms(roomList);
       setTechnicians(techList);
       setStats(campusStats);
       setComplaints(complaintList);
+      if (adminOverview) setPendingRegistrations(adminOverview.pendingRegistrations);
+      setFacultyDirectory(facultyList);
       setSelectedIssue((curr) =>
         curr ? issueList.find((i) => i.id === curr.id) ?? curr : null,
       );
@@ -147,11 +214,13 @@ export function AdminDashboardPage() {
         return next;
       });
     } catch (err) {
-      pushToast({
-        title: 'Unable to load admin data',
-        description: err instanceof Error ? err.message : undefined,
-        variant: 'error',
-      });
+      if (!opts?.silent) {
+        pushToast({
+          title: 'Unable to load admin data',
+          description: err instanceof Error ? err.message : undefined,
+          variant: 'error',
+        });
+      }
     } finally {
       setLoading(false);
     }
@@ -160,18 +229,18 @@ export function AdminDashboardPage() {
   useEffect(() => {
     void loadAll();
     const unsub = subscribeToIssues(() => {
-      void loadAll();
+      void loadAll({ silent: true });
     });
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible') {
-        void loadAll();
+        void loadAll({ silent: true });
       }
     };
     window.addEventListener('focus', onFocusOrVisible);
     document.addEventListener('visibilitychange', onFocusOrVisible);
     const poll = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void loadAll();
+        void loadAll({ silent: true });
       }
     }, 8000);
 
@@ -350,6 +419,27 @@ export function AdminDashboardPage() {
     }
   };
 
+  const handleAssignFaculty = async (issue: Issue, facultyUserId: string) => {
+    setSavingDrawer(true);
+    try {
+      const updated = await assignIssueFaculty(issue.id, facultyUserId || null);
+      setIssues((curr) => curr.map((i) => (i.id === updated.id ? updated : i)));
+      setSelectedIssue(updated);
+      pushToast({
+        title: facultyUserId ? 'Faculty coordinator assigned' : 'Faculty coordinator cleared',
+        variant: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Faculty assignment failed',
+        description: err instanceof Error ? err.message : undefined,
+        variant: 'error',
+      });
+    } finally {
+      setSavingDrawer(false);
+    }
+  };
+
   const handleSaveComplaint = async (complaint: StudentComplaint, reopenTicket = false) => {
     const draft = complaintDrafts[complaint.id] ?? {
       status: complaint.status,
@@ -399,15 +489,33 @@ export function AdminDashboardPage() {
       Icon: MessageSquareWarning,
       badge: openEscalationsCount > 0 ? openEscalationsCount : undefined,
     },
+    {
+      id: 'registrations',
+      label: 'Registrations',
+      Icon: UserCheck,
+      badge: pendingRegistrations > 0 ? pendingRegistrations : undefined,
+    },
+    { id: 'users', label: 'Users & Roles', Icon: Users },
+    { id: 'announcements', label: 'Announcements', Icon: Megaphone },
     { id: 'heatmap', label: 'Heatmap & Audit', Icon: Flame },
-    { id: 'technicians', label: 'Workers', Icon: Users },
+    { id: 'locations', label: 'Locations', Icon: MapPin },
+    { id: 'technicians', label: 'Workers', Icon: ShieldCheck },
+    { id: 'audit', label: 'Audit Logs', Icon: FileText },
+    { id: 'settings', label: 'Settings', Icon: Settings },
   ];
 
+  const showOperationalSummary =
+    tab === 'overview' ||
+    tab === 'issues' ||
+    tab === 'escalations' ||
+    tab === 'heatmap' ||
+    tab === 'technicians';
+
   return (
-    <div className="min-h-[calc(100vh-4rem)] flex">
-      {/* Collapsible Sidebar */}
+    <div className="min-h-[calc(100vh-4rem)] flex flex-col md:flex-row">
+      {/* Collapsible Desktop Sidebar */}
       <aside
-        className={`border-r border-white/[0.08] bg-[#070B14] transition-all duration-200 flex flex-col justify-between shrink-0 ${
+        className={`hidden md:flex border-r border-white/[0.08] bg-[#070B14] transition-all duration-200 flex-col justify-between shrink-0 ${
           collapsed ? 'w-[72px]' : 'w-60'
         }`}
       >
@@ -445,7 +553,7 @@ export function AdminDashboardPage() {
                     {!collapsed && <span className="truncate">{label}</span>}
                   </span>
                   {!collapsed && badge !== undefined && (
-                    <span className="font-mono-tabular text-[11px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">
+                    <span className="font-mono-tabular text-[11px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-violet-300 border border-indigo-400/30">
                       {badge}
                     </span>
                   )}
@@ -468,6 +576,35 @@ export function AdminDashboardPage() {
         </div>
       </aside>
 
+      {/* Mobile Horizontal Navigation */}
+      <div className="md:hidden border-b border-white/[0.08] bg-[#070B14]/95 px-3 py-2.5 overflow-x-auto">
+        <nav className="flex items-center gap-1.5 min-w-max" aria-label="Admin sections">
+          {navItems.map(({ id, label, Icon, badge }) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors ${
+                  active
+                    ? 'bg-cyan-500/15 text-white border border-cyan-400/35'
+                    : 'text-slate-400 hover:text-white hover:bg-white/[0.05] border border-transparent'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0 text-cyan-300" />
+                <span>{label}</span>
+                {badge !== undefined && (
+                  <span className="font-mono-tabular text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-violet-300 border border-indigo-400/30">
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
       {/* Main Content */}
       <div className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -483,7 +620,7 @@ export function AdminDashboardPage() {
           <div className="flex items-center gap-2.5">
             <Link
               to="/campus-3d?mode=admin"
-              className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-amber-400/35 bg-amber-500/12 hover:bg-amber-500/20 text-xs font-medium text-amber-200 transition-colors"
+              className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-amber-400/35 bg-amber-500/12 hover:bg-amber-500/20 text-xs font-medium text-amber-300 transition-colors"
             >
               <Box className="w-3.5 h-3.5" />
               <span>3D Hotspot View</span>
@@ -505,11 +642,13 @@ export function AdminDashboardPage() {
           </div>
         </div>
 
+        {showOperationalSummary && (
+          <>
         {/* Pending Verification Banner */}
         {pendingVerificationCount > 0 && (
-          <div className="rounded-2xl border border-indigo-400/35 bg-indigo-500/12 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 text-xs sm:text-sm text-indigo-100">
-              <CheckCheck className="w-4 h-4 text-indigo-300 shrink-0" />
+          <div className="rounded-xl border border-indigo-400/35 bg-indigo-500/12 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm text-violet-300">
+              <CheckCheck className="w-4 h-4 text-violet-300 shrink-0" />
               <span>
                 <strong>{pendingVerificationCount}</strong>{' '}
                 {pendingVerificationCount === 1 ? 'task marked Completed' : 'tasks marked Completed'} by maintenance workers — awaiting Admin verification before official resolution.
@@ -536,7 +675,7 @@ export function AdminDashboardPage() {
             {
               label: 'Awaiting Verification',
               value: stats?.pending_verification_count ?? pendingVerificationCount,
-              tone: 'text-indigo-300',
+              tone: 'text-violet-300',
             },
             {
               label: 'Avg. Resolution Time',
@@ -581,7 +720,7 @@ export function AdminDashboardPage() {
               setOverdueOnly(false);
               setTab('issues');
             }}
-            className="glass-card glass-card-hover rounded-xl px-4 py-3 text-left flex items-center justify-between"
+            className="glass-card glass-card-hover rounded-2xl px-4 py-3 text-left flex items-center justify-between"
           >
             <span className="text-xs text-slate-400">Assigned</span>
             <span className="font-mono-tabular text-lg font-bold text-violet-300">
@@ -596,7 +735,7 @@ export function AdminDashboardPage() {
               setOverdueOnly(false);
               setTab('issues');
             }}
-            className="glass-card glass-card-hover rounded-xl px-4 py-3 text-left flex items-center justify-between"
+            className="glass-card glass-card-hover rounded-2xl px-4 py-3 text-left flex items-center justify-between"
           >
             <span className="text-xs text-slate-400">Work in Progress</span>
             <span className="font-mono-tabular text-lg font-bold text-cyan-300">
@@ -611,7 +750,7 @@ export function AdminDashboardPage() {
               setOverdueOnly(false);
               setTab('issues');
             }}
-            className="glass-card glass-card-hover rounded-xl px-4 py-3 text-left flex items-center justify-between"
+            className="glass-card glass-card-hover rounded-2xl px-4 py-3 text-left flex items-center justify-between"
           >
             <span className="text-xs text-slate-400">Successfully Resolved</span>
             <span className="font-mono-tabular text-lg font-bold text-emerald-300">
@@ -626,14 +765,14 @@ export function AdminDashboardPage() {
               setOverdueOnly(true);
               setTab('issues');
             }}
-            className={`glass-card glass-card-hover rounded-xl px-4 py-3 text-left flex items-center justify-between border ${
+            className={`glass-card glass-card-hover rounded-2xl px-4 py-3 text-left flex items-center justify-between border ${
               (stats?.overdue_count ?? 0) > 0
                 ? 'border-amber-400/35 bg-amber-500/[0.06]'
                 : 'border-white/[0.08]'
             }`}
           >
             <span className="text-xs text-slate-300 inline-flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-amber-400" />
+              <Clock className="w-3.5 h-3.5 text-amber-300" />
               <span>Overdue (&gt;48h)</span>
             </span>
             <span className="font-mono-tabular text-lg font-bold text-amber-300">
@@ -641,13 +780,15 @@ export function AdminDashboardPage() {
             </span>
           </button>
         </div>
+          </>
+        )}
 
         {/* OVERVIEW TAB */}
         {tab === 'overview' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-7 glass-card rounded-2xl p-5 space-y-4">
               <div className="flex items-center gap-2">
-                <BarChart3 className="w-4 h-4 text-cyan-400" />
+                <BarChart3 className="w-4 h-4 text-cyan-300" />
                 <h2 className="font-display text-sm font-semibold text-white">
                   Issues by building
                 </h2>
@@ -835,7 +976,7 @@ export function AdminDashboardPage() {
                 onClick={() => setOverdueOnly((o) => !o)}
                 className={`px-3 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
                   overdueOnly
-                    ? 'bg-amber-500/20 border-amber-400/45 text-amber-200'
+                    ? 'bg-amber-500/20 border-amber-400/45 text-amber-300'
                     : 'bg-white/[0.04] border-white/12 text-slate-300 hover:text-white'
                 }`}
               >
@@ -943,7 +1084,7 @@ export function AdminDashboardPage() {
           <div className="space-y-4">
             {complaints.length === 0 ? (
               <div className="glass-card rounded-2xl p-10 text-center space-y-2">
-                <MessageSquareWarning className="w-8 h-8 text-cyan-400 mx-auto" />
+                <MessageSquareWarning className="w-8 h-8 text-cyan-300 mx-auto" />
                 <p className="font-display text-base font-semibold text-white">
                   No student escalations reported yet
                 </p>
@@ -1057,7 +1198,7 @@ export function AdminDashboardPage() {
                             type="button"
                             disabled={savingComplaintId === complaint.id}
                             onClick={() => void handleSaveComplaint(complaint, true)}
-                            className="px-3 py-2 rounded-xl text-xs font-medium border border-amber-400/35 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 inline-flex items-center gap-1.5"
+                            className="px-3 py-2 rounded-xl text-xs font-medium border border-amber-400/35 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 inline-flex items-center gap-1.5"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
                             <span>Reopen {complaint.ticket_id}</span>
@@ -1123,7 +1264,7 @@ export function AdminDashboardPage() {
 
               <div className="glass-card rounded-2xl p-5 space-y-3">
                 <div className="flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-amber-400" />
+                  <AlertTriangle className="w-4 h-4 text-amber-300" />
                   <h2 className="font-display text-sm font-semibold text-white">
                     Rooms flagged for physical verification ({needsReviewRooms.length})
                   </h2>
@@ -1135,12 +1276,12 @@ export function AdminDashboardPage() {
                       className="p-3 rounded-xl bg-amber-500/10 border border-amber-400/25 flex items-center justify-between text-xs"
                     >
                       <div>
-                        <p className="font-semibold text-amber-200">{r.name}</p>
+                        <p className="font-semibold text-amber-300">{r.name}</p>
                         <p className="font-mono-tabular text-amber-300/80">
                           {r.id} · {r.width}×{r.depth}m · {r.wing}
                         </p>
                       </div>
-                      <span className="text-amber-200 font-medium">Needs review</span>
+                      <span className="text-amber-300 font-medium">Needs review</span>
                     </div>
                   ))}
                 </div>
@@ -1184,6 +1325,16 @@ export function AdminDashboardPage() {
             )}
           </div>
         )}
+
+        {/* GOVERNANCE TABS */}
+        {tab === 'registrations' && (
+          <RegistrationsPanel onCountChange={(pending) => setPendingRegistrations(pending)} />
+        )}
+        {tab === 'users' && <UsersRolesPanel />}
+        {tab === 'announcements' && <AnnouncementsPanel />}
+        {tab === 'audit' && <AuditLogsPanel />}
+        {tab === 'locations' && <AdminLocationsPanel />}
+        {tab === 'settings' && <SettingsPanel />}
       </div>
 
       {/* Slide-over Issue Detail Drawer */}
@@ -1202,7 +1353,7 @@ export function AdminDashboardPage() {
             animate={{ x: 0, opacity: 1 }}
             exit={{ x: 40, opacity: 0 }}
             transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className="w-full max-w-md bg-[#090E1A] border-l border-white/10 h-full overflow-y-auto p-6 space-y-5 shadow-2xl"
+            className="w-full max-w-md bg-[#0B101D] border-l border-white/10 h-full overflow-y-auto p-6 space-y-5 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -1242,7 +1393,7 @@ export function AdminDashboardPage() {
                 <p className="text-slate-400">Assigned Worker</p>
                 {selectedIssue.technician ? (
                   <>
-                    <p className="text-sm font-semibold text-cyan-200 flex items-center gap-1.5">
+                    <p className="text-sm font-semibold text-cyan-300 flex items-center gap-1.5">
                       <UserCheck className="w-4 h-4 text-cyan-300 shrink-0" />
                       <span>{selectedIssue.technician.name}</span>
                     </p>
@@ -1319,14 +1470,14 @@ export function AdminDashboardPage() {
 
             {/* Admin Verification Panel when Worker marked Completed */}
             {selectedIssue.status === 'completed' && (
-              <div className="rounded-xl border border-purple-400/40 bg-purple-500/12 p-4 space-y-3">
+              <div className="rounded-xl border border-indigo-400/40 bg-indigo-500/12 p-4 space-y-3">
                 <div className="flex items-start gap-2">
-                  <ShieldCheck className="w-4 h-4 text-purple-300 shrink-0 mt-0.5" />
+                  <ShieldCheck className="w-4 h-4 text-violet-300 shrink-0 mt-0.5" />
                   <div>
-                    <p className="text-xs font-semibold text-purple-100">
+                    <p className="text-xs font-semibold text-violet-300">
                       Admin Verification Required
                     </p>
-                    <p className="text-[11px] text-purple-200/80 mt-0.5">
+                    <p className="text-[11px] text-violet-300/80 mt-0.5">
                       {selectedIssue.technician?.name ?? 'The assigned worker'} marked this task Completed. Verify the repair before closing it as Resolved.
                     </p>
                   </div>
@@ -1388,6 +1539,28 @@ export function AdminDashboardPage() {
                 {technicians.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name} ({t.specialty.replace('_', ' ')})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Optional Faculty Coordinator */}
+            <div className="space-y-2">
+              <label htmlFor="assign-faculty" className="block text-xs font-medium text-slate-300">
+                Assign Faculty Coordinator (Optional)
+              </label>
+              <select
+                id="assign-faculty"
+                disabled={savingDrawer}
+                value={selectedIssue.assigned_faculty_id ?? ''}
+                onChange={(e) => void handleAssignFaculty(selectedIssue, e.target.value)}
+                className="w-full rounded-xl bg-[#0B101D] border border-white/12 px-3 py-2.5 text-sm text-white"
+              >
+                <option value="">None</option>
+                {facultyDirectory.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.full_name}
+                    {f.department_name ? ` (${f.department_name})` : ''}
                   </option>
                 ))}
               </select>
